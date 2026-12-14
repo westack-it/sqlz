@@ -207,6 +207,8 @@ fn generateLoaded(
     const io = project_inputs.io;
     var replayed = try replayMigrations(allocator, project, project_inputs, dialects, diagnostic_list);
     defer replayed.deinit();
+    try checkSnapshots(allocator, project, project_inputs, &replayed, diagnostic_list);
+    if (diagnostic_list) |list| if (list.slice().len != 0) return error.ProjectCheckFailed;
     const sqlite_schema = replayed.sqlite_schema;
     const postgres_schema = replayed.postgres_schema;
 
@@ -732,6 +734,61 @@ pub fn renderSnapshot(
 }
 
 pub const SnapshotStatus = enum { written, current };
+
+/// Compares each checked backend's committed snapshot with replay. A missing
+/// or stale snapshot is an `M040` diagnostic, since the snapshot is the
+/// readable layout history of the project (ADR 0044).
+fn checkSnapshots(
+    allocator: std.mem.Allocator,
+    project: *const config.Config,
+    project_inputs: *sqlz_inputs.Inputs,
+    replayed: *const ReplayedMigrations,
+    diagnostic_list: ?*diagnostics.List,
+) !void {
+    const io = project_inputs.io;
+    var migration_dir = try project_inputs.openRoot(project.migrations);
+    defer migration_dir.close(io);
+    for ([_]migrations.Backend{ .sqlite, .postgres }) |backend| {
+        if (replayed.schema(backend) == null) continue;
+        const rendered = try renderSnapshot(allocator, replayed, backend);
+        defer allocator.free(rendered);
+        const committed = try project_inputs.readOptional(allocator, migration_dir, snapshotFile(backend));
+        defer allocator.free(committed);
+        if (std.mem.eql(u8, committed, rendered)) continue;
+        const list = diagnostic_list orelse return error.StaleSchemaSnapshot;
+        try appendSnapshotDiagnostic(list, backend, committed, rendered);
+    }
+}
+
+fn appendSnapshotDiagnostic(
+    list: *diagnostics.List,
+    backend: migrations.Backend,
+    committed: []const u8,
+    rendered: []const u8,
+) !void {
+    const path = snapshotFile(backend);
+    if (committed.len == 0) {
+        try list.appendDiagnostic(.{
+            .severity = .err,
+            .code = "M040",
+            .message = try std.fmt.allocPrint(list.arena.allocator(), "the {s} schema snapshot `{s}` is missing", .{ @tagName(backend), path }),
+            .help = "run `zig build sqlz -- schema write` and commit the snapshot",
+        });
+        return;
+    }
+    const offset = std.mem.indexOfDiff(u8, committed, rendered) orelse @min(committed.len, rendered.len);
+    const line_start = if (std.mem.lastIndexOfScalar(u8, committed[0..@min(offset, committed.len)], '\n')) |newline| newline + 1 else 0;
+    const line_end = std.mem.indexOfScalarPos(u8, committed, line_start, '\n') orelse committed.len;
+    const span_end = @min(@max(line_end, line_start + 1), committed.len);
+    try list.appendDiagnostic(.{
+        .severity = .err,
+        .code = "M040",
+        .message = try std.fmt.allocPrint(list.arena.allocator(), "the {s} schema snapshot `{s}` does not match the migrations", .{ @tagName(backend), path }),
+        .primary = diagnostics.spanAt(path, committed, @min(line_start, span_end), span_end),
+        .notes = &.{"the snapshot is generated from the ledger; edit migrations, not the snapshot"},
+        .help = "run `zig build sqlz -- schema write` and commit the updated snapshot",
+    });
+}
 
 /// What `schema write` did for each checked backend; null for an unchecked one.
 pub const SnapshotWrite = struct {

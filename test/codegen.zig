@@ -2,6 +2,15 @@ const std = @import("std");
 const codegen = @import("sqlz_codegen");
 const diagnostics = @import("sqlz_diagnostics");
 
+/// Commits the project's current snapshots, as `schema write` would. A
+/// project whose migrations are invalid keeps none, so its own diagnostics
+/// still surface first.
+fn writeTestSnapshots(dir: std.Io.Dir) !void {
+    var list: diagnostics.List = .init(std.testing.allocator, 100);
+    defer list.deinit();
+    _ = codegen.writeSnapshots(std.testing.allocator, std.testing.io, dir, "sqlz.ziggy", &list) catch return;
+}
+
 const single_ledger =
     \\.format_version = 1,
     \\.revisions = ["aaaaaaaaaaaa"],
@@ -12,6 +21,7 @@ test "generates a PostgreSQL-only project" {
     defer tmp.cleanup();
     try writeProject(&tmp, false);
 
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProject(
         std.testing.allocator,
         std.testing.io,
@@ -28,6 +38,7 @@ test "a runtime backend needs a checking profile" {
     defer tmp.cleanup();
     try writeProject(&tmp, false);
 
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProjectWithOptions(
         std.testing.allocator,
         std.testing.io,
@@ -37,6 +48,7 @@ test "a runtime backend needs a checking profile" {
         null,
     );
     std.testing.allocator.free(generated);
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.RuntimeBackendWithoutProfile, codegen.generateProjectWithOptions(
         std.testing.allocator,
         std.testing.io,
@@ -64,6 +76,7 @@ test "a query name repeats across directories as separate namespaces" {
         ,
     });
 
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProject(
         std.testing.allocator,
         std.testing.io,
@@ -91,6 +104,7 @@ test "a duplicate query variant points at both names" {
     });
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -121,6 +135,7 @@ test "project checking accumulates query diagnostics in source order" {
     try writeDiagnosticProject(&tmp, 10);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -150,6 +165,7 @@ test "project diagnostic limit above the default preserves all diagnostics" {
     try writeDiagnosticProject(&tmp, 1000);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -168,6 +184,7 @@ test "a diagnostic count equal to the limit is not truncated" {
     try writeDiagnosticProject(&tmp, 2);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -186,6 +203,7 @@ test "project diagnostic limit truncates deterministically" {
     try writeDiagnosticProject(&tmp, 1);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -205,6 +223,7 @@ test "PostgreSQL project syntax diagnostics preserve original source spans" {
     try writePostgresSyntaxDiagnosticProject(&tmp);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -228,6 +247,7 @@ test "catalog replay errors become source diagnostics with fixes" {
     try writeCatalogDiagnosticProject(&tmp);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -256,6 +276,7 @@ test "duplicate catalog objects label their first declaration" {
     try writeDuplicateCatalogDiagnosticProject(&tmp);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -280,6 +301,7 @@ test "semantic type conflicts label both SQL uses" {
     try writeConflictDiagnosticProject(&tmp);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -303,6 +325,7 @@ test "missing relations and ambiguous columns use specific diagnostics" {
     try writeRelationDiagnosticProject(&tmp);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -323,6 +346,7 @@ test "portable project queries require matching backend contracts" {
     defer tmp.cleanup();
     try writeProject(&tmp, true);
 
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(
         error.IncompatibleBackendContract,
         codegen.generateProject(
@@ -342,6 +366,7 @@ test "portable codecs may bridge different backend scalar types" {
     const bindings = [_]codegen.CodecBinding{
         .{ .id = "user_id", .import_name = "sqlz_codec_user_id", .declaration = "UserId" },
     };
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProjectWithCodecs(
         std.testing.allocator,
         std.testing.io,
@@ -358,6 +383,7 @@ test "groups disjoint backend query variants" {
     defer tmp.cleanup();
     try writeVariantProject(&tmp, false);
 
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProject(
         std.testing.allocator,
         std.testing.io,
@@ -376,6 +402,7 @@ test "rejects backend variants with incompatible contracts" {
     defer tmp.cleanup();
     try writeVariantProject(&tmp, true);
 
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(
         error.IncompatibleBackendContract,
         codegen.generateProject(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy"),
@@ -389,6 +416,7 @@ test "generates PostgreSQL enum codecs and domain base types" {
     const bindings = [_]codegen.CodecBinding{
         .{ .id = "role", .import_name = "sqlz_codec_role", .declaration = "Role" },
     };
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProjectWithCodecs(
         std.testing.allocator,
         std.testing.io,
@@ -405,6 +433,7 @@ test "generates PostgreSQL array contracts" {
     var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     try writeArrayProject(&tmp);
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProject(
         std.testing.allocator,
         std.testing.io,
@@ -1024,6 +1053,7 @@ test "query diagnostics point into the original file through a BOM, CRLF, tabs, 
     try tmp.dir.deleteFile(std.testing.io, "queries/b.sql");
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -1097,4 +1127,47 @@ test "schema write refuses an invalid ledger and writes nothing" {
     );
     try std.testing.expectEqualStrings("M038", list.slice()[0].code);
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(std.testing.io, "migrations/schema.postgres.sql", .{}));
+}
+
+fn expectSnapshotDiagnostic(dir: std.Io.Dir, line: ?usize) !void {
+    var list: diagnostics.List = .init(std.testing.allocator, 10);
+    defer list.deinit();
+    try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
+        std.testing.allocator,
+        std.testing.io,
+        dir,
+        "sqlz.ziggy",
+        &.{},
+        &list,
+    ));
+    try std.testing.expectEqual(@as(usize, 1), list.slice().len);
+    const diagnostic = list.slice()[0];
+    try std.testing.expectEqualStrings("M040", diagnostic.code);
+    try std.testing.expect(std.mem.indexOf(u8, diagnostic.help.?, "zig build sqlz -- schema write") != null);
+    if (line) |expected| {
+        try std.testing.expectEqualStrings("schema.postgres.sql", diagnostic.primary.?.path);
+        try std.testing.expectEqual(expected, diagnostic.primary.?.start.line);
+    } else try std.testing.expect(diagnostic.primary == null);
+}
+
+test "code generation fails on a missing or stale schema snapshot" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try writeProject(&tmp, false);
+    try expectSnapshotDiagnostic(tmp.dir, null);
+
+    try writeTestSnapshots(tmp.dir);
+    const generated = try codegen.generateProject(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy");
+    std.testing.allocator.free(generated);
+
+    // A migration edit without `schema write` leaves the committed snapshot stale.
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "migrations/aaaaaaaaaaaa_create_users/postgres.sql",
+        .data = "CREATE TABLE users (id BIGINT PRIMARY KEY, name TEXT NOT NULL, email TEXT)",
+    });
+    try expectSnapshotDiagnostic(tmp.dir, 7);
+    try std.testing.expectError(
+        error.StaleSchemaSnapshot,
+        codegen.generateProject(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy"),
+    );
 }
