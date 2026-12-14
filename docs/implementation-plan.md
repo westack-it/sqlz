@@ -125,7 +125,7 @@ or PostgreSQL. Production-ready means:
 | 21. Baselines and history compaction | Not started | Deferred to 0.2 |
 | 22-23. Retired (merged into slice 21) | — | — |
 | 24. Runtime migration bundles and APIs | Not started | Full, without baseline data |
-| 25. Unified CLI shell | Partial | Reduced: `schema write` is the only authoring command |
+| 25. Unified CLI shell | Partial | Reduced: no authoring commands; `schema write` moves onto the shell |
 | 26. Migration and state CLI commands | Not started | Reduced: upgrade, stamp, repair, journal show |
 | 27-29. Bootstrap hardening and convergence | Partial | Deferred to 0.2; existing command ships as experimental |
 | 30. Security and privacy verification | Partial | Reduced to the 0.1 surface |
@@ -152,6 +152,11 @@ Work proceeds in waves. Each wave lists the slices that can run in parallel:
 The critical path is 13 → 14 → 15 → 16 → 17 → 18/19 → 20 → 24 → 26 → 33 → 34.
 Slice 13 is the next decision point: it is design-only, and it gates all migration
 execution.
+
+Migration slices are tracked as git issues (`git issue ls`): parent `62eee9c`
+(ADR 0044 rework: slices 4 snapshots and 14, and `schema write`), `65f20ae`
+(slice 13 decisions), `54757e0` (slices 15-20 and 24-26), and `9dd69b7`
+(bootstrap, slices 27-29). Baselines (slice 21) are `f6f7734`.
 
 ## Ordered feature slices
 
@@ -360,6 +365,9 @@ opaque-directive suite, and the snapshot suite pass on both backend catalogs.
 - Compare committed snapshots with replay during code generation and
   `zig build sqlz -- check`; report a stable `M` diagnostic whose help names
   `zig build sqlz -- schema write`. The build never writes into the source tree.
+- Add `zig build sqlz -- schema write` on the existing bootstrap command routing,
+  before the staleness check ships, so the diagnostic's fix exists. Slice 25 later
+  moves it onto the shared CLI shell.
 - Add round-trip fixtures: each snapshot without opaque markers, executed on an
   empty catalog, replays to a catalog equivalent to ledger replay.
 - Preserve atomic per-revision catalog replay and improve exact unsupported-syntax
@@ -809,8 +817,9 @@ SQLite runner.
   plan operations.
 - Return structured records for runtime callers plus concise human and versioned
   JSON representations.
-- Distinguish applied, pending, unknown, invalid, non-prefix, and unavailable-SQL
-  states.
+- Report the ledger position and head; distinguish applied, pending, unknown,
+  invalid, and non-prefix states, with the first diverging position. Reserve the
+  0.2 baseline and pruned-history states.
 - Never prompt or request mutation privileges for read-only operations.
 
 **Acceptance gate:** A checked output matrix proves equivalent SQLite/PostgreSQL
@@ -888,9 +897,10 @@ invalidate the generated bundle and checker metadata.
 
 **0.1 scope:** Reduced. Required: project routing, shared argument, connection,
 confirmation, output, redaction, and exit-code handling; versioned JSON; and the
-`check`, `status`, `history`, `plan`, and `schema write` commands. The authoring
-commands `init` and `revision create` are deferred; authors write manifests and
-ledger entries by hand in 0.1 and regenerate snapshots with `schema write`.
+`check`, `status`, `history`, and `plan` commands, plus moving `schema write`
+(added early by slice 4) onto the shell. The authoring commands `init` and
+`revision create` are deferred; authors write manifests and ledger entries by hand
+in 0.1 and regenerate snapshots with `schema write`.
 **0.1 gate:** the command matrix covers the 0.1 commands.
 
 **Deliverables:**
@@ -902,9 +912,9 @@ ledger entries by hand in 0.1 and regenerate snapshots with `schema write`.
 - Emit concise human output and JSON-only stdout with versioned records.
 - Implement interactive confirmation and noninteractive `--yes`, failing before a
   mutation transaction when authorization is absent.
-- Implement `init`, `check`, `status`, `history`, `plan`, and `schema write`, plus
-  `revision create`, which writes a manifest skeleton, appends the ledger entry,
-  and regenerates snapshots, without schema autogeneration.
+- Implement `init`, `check`, `status`, `history`, and `plan`; host `schema write`;
+  and add `revision create`, which writes a manifest skeleton, appends the ledger
+  entry, and regenerates snapshots, without schema autogeneration.
 
 **Acceptance gate:** A command matrix covers grammar, multi-project routing,
 stdout/stderr, exit codes, JSON versions, confirmation, redaction, and refusal
@@ -930,8 +940,8 @@ confirmation, failure, and both-backend fixtures.
 - Add journal show and confirmed prune.
 - Add baseline create, verify, and prune with DML acknowledgement and exact
   removable-file output.
-- Report lock timeouts, physical/logical coverage, selected replay path, and
-  recovery requirements in human and JSON formats.
+- Report lock timeouts and recovery requirements in human and JSON formats; in 0.2,
+  also report baseline bootstrap versus ledger replay.
 
 **Acceptance gate:** CLI/runtime plans are equivalent and every command has named
 human/JSON, confirmation, failure, and backend integration fixtures where relevant.
