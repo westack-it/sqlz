@@ -330,9 +330,10 @@ configured limits.
 
 ### 4. Complete the documented SQL and migration-DDL surface
 
-**Status:** Partial (schema snapshot printer, `schema write`, and the M040
-stale-snapshot check are implemented; snapshot fidelity for foreign keys,
-defaults, checks, and typmods is tracked as `3064194`)
+**Status:** Partial (schema snapshot printer, `schema write`, the M040 stale-snapshot
+check, and snapshot fidelity for constraints, defaults, identity and generated
+columns, type modifiers, schemas, and index methods and predicates are
+implemented; the query/DDL matrix and opaque directives remain)
 
 **Depends on:** Slice 3; the schema-snapshot deliverables also depend on the slice
 14 ledger
@@ -1179,7 +1180,7 @@ bootstrap is the single documented exception until slice 28 lands.
 | Promise or contract | Current state | Closing slice | Release |
 | --- | --- | --- | --- |
 | Full documented query/DDL subset, opaque directives, and schema snapshots | A practical subset exists; unsupported gaps remain and no snapshot printer exists | 4 | 0.1 (reduced); full surface 0.2 |
-| Schema snapshot fidelity | Snapshots print what the catalog models; foreign keys, defaults, checks, typmods, composite UNIQUE, and schemas are not modelled | 4 | 0.1 |
+| Schema snapshot fidelity | Foreign key match types and deferrability, `NO INHERIT`, expression indexes, collations, and standalone sequences are not modelled | 4 | 0.2 |
 | Versioned builtin catalogs and supplements | Narrow hard-coded semantics exist; supplements are not loaded | 5 | 0.2 |
 | Complete diagnostics and warning policy | Core cases are rich; some failures are generic and warnings are absent | 6 | 0.1 (reduced); full warnings 0.2 |
 | General codecs and documented builtin application types | Derived enums work; general codecs and UUID are absent | 7 | 0.1 |
