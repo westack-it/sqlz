@@ -2,6 +2,9 @@ const std = @import("std");
 const parser = @import("sqlz_parser");
 const pg = parser.ast;
 
+/// Canonical DDL snapshots of a catalog.
+pub const snapshot = @import("catalog_snapshot.zig");
+
 pub const Origin = struct {
     path: []const u8,
     revision: ?[]const u8,
@@ -54,6 +57,8 @@ pub const Table = struct {
     allocator: std.mem.Allocator,
     name: []const u8,
     is_view: bool = false,
+    /// A view's `CREATE VIEW` statement as written, when replay had its source.
+    definition: ?[]const u8 = null,
     columns: std.StringArrayHashMapUnmanaged(Column) = .empty,
     origin: ?Origin = null,
 
@@ -66,6 +71,7 @@ pub const Table = struct {
         }
         self.columns.deinit(self.allocator);
         if (self.origin) |*origin| origin.deinit(self.allocator);
+        if (self.definition) |definition| self.allocator.free(definition);
         self.allocator.free(self.name);
         self.* = undefined;
     }
@@ -200,6 +206,7 @@ pub const Catalog = struct {
                 .origin = try cloneOrigin(allocator, source.origin),
             };
             errdefer table_copy.deinit();
+            if (source.definition) |definition| table_copy.definition = try allocator.dupe(u8, definition);
             var columns = source.columns.iterator();
             while (columns.next()) |column_entry| {
                 const column = column_entry.value_ptr;
@@ -339,7 +346,7 @@ pub const Catalog = struct {
             const node = raw.*.stmt;
             switch (node.*.node_case) {
                 pg.PG_QUERY__NODE__NODE_CREATE_STMT => try self.applyCreateTable(node.*.unnamed_0.create_stmt),
-                pg.PG_QUERY__NODE__NODE_VIEW_STMT => try self.applyCreateView(node.*.unnamed_0.view_stmt),
+                pg.PG_QUERY__NODE__NODE_VIEW_STMT => try self.applyCreateView(node.*.unnamed_0.view_stmt, raw),
                 pg.PG_QUERY__NODE__NODE_INDEX_STMT => try self.applyCreateIndex(node.*.unnamed_0.index_stmt),
                 pg.PG_QUERY__NODE__NODE_ALTER_TABLE_STMT => try self.applyAlterTable(node.*.unnamed_0.alter_table_stmt),
                 pg.PG_QUERY__NODE__NODE_RENAME_STMT => try self.applyRename(node.*.unnamed_0.rename_stmt),
@@ -499,7 +506,7 @@ pub const Catalog = struct {
         });
     }
 
-    fn applyCreateView(self: *Catalog, node_ptr: [*c]pg.PgQuery__ViewStmt) Error!void {
+    fn applyCreateView(self: *Catalog, node_ptr: [*c]pg.PgQuery__ViewStmt, raw: [*c]pg.PgQuery__RawStmt) Error!void {
         if (node_ptr == null or node_ptr.*.view == null or node_ptr.*.query == null)
             return error.InvalidAst;
         const node = node_ptr.*;
@@ -527,6 +534,7 @@ pub const Catalog = struct {
             .origin = try self.originAt(node.view.*.location),
         };
         errdefer view.deinit();
+        view.definition = try self.statementText(raw);
         for (targets, 0..) |target_node, index| {
             const target = resTarget(target_node) orelse return error.InvalidAst;
             const source = try resolveViewColumn(bindings.items, target.val);
@@ -677,12 +685,21 @@ pub const Catalog = struct {
     ) Error!void {
         const table_ptr = self.tables.getPtr(table_name) orelse return error.MissingTable;
         if (table_ptr.columns.contains(new_name)) return error.DuplicateColumn;
+        const position = table_ptr.columns.getIndex(old_name) orelse return error.MissingColumn;
         const owned_name = try self.allocator.dupe(u8, new_name);
         errdefer self.allocator.free(owned_name);
-        var removed = table_ptr.columns.fetchOrderedRemove(old_name) orelse return error.MissingColumn;
-        self.allocator.free(removed.value.name);
-        removed.value.name = owned_name;
-        try table_ptr.columns.putNoClobber(self.allocator, owned_name, removed.value);
+        // Renaming keeps the column's position, as the database does, so the
+        // map is rebuilt in order; every allocation happens before mutation.
+        var renamed: std.StringArrayHashMapUnmanaged(Column) = .empty;
+        try renamed.ensureTotalCapacity(self.allocator, table_ptr.columns.count());
+        for (table_ptr.columns.values(), 0..) |column, index| {
+            var copy = column;
+            if (index == position) copy.name = owned_name;
+            renamed.putAssumeCapacityNoClobber(copy.name, copy);
+        }
+        self.allocator.free(table_ptr.columns.values()[position].name);
+        table_ptr.columns.deinit(self.allocator);
+        table_ptr.columns = renamed;
 
         var indexes = self.indexes.iterator();
         while (indexes.next()) |entry| {
@@ -740,6 +757,20 @@ pub const Catalog = struct {
             },
             else => return error.UnsupportedStatement,
         }
+    }
+
+    /// The source text of `raw`, trimmed, or null without an active source.
+    fn statementText(self: *const Catalog, raw: [*c]pg.PgQuery__RawStmt) std.mem.Allocator.Error!?[]const u8 {
+        const source = self.active_source orelse return null;
+        const start: usize = @min(@as(usize, @intCast(@max(raw.*.stmt_location, 0))), source.sql.len);
+        // libpg_query reports a length of zero for the last statement: it runs to the end.
+        const end: usize = if (raw.*.stmt_len <= 0)
+            source.sql.len
+        else
+            @min(start + @as(usize, @intCast(raw.*.stmt_len)), source.sql.len);
+        const text = std.mem.trim(u8, source.sql[start..end], &std.ascii.whitespace);
+        if (text.len == 0) return null;
+        return try self.allocator.dupe(u8, text);
     }
 
     fn originAt(self: *const Catalog, raw_offset: c_int) std.mem.Allocator.Error!?Origin {
