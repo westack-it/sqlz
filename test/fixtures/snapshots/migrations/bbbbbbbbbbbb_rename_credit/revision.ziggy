@@ -1,0 +1,6 @@
+.format_version = 1,
+.revision = "bbbbbbbbbbbb",
+.description = "rename balance to credit",
+.created_utc = "2026-12-14T12:30:00Z",
+.backends = [.sqlite, .postgres],
+.transaction = .{ .sqlite = .always, .postgres = .always },

@@ -73,22 +73,30 @@ Add a first migration in `migrations/aaaaaaaaaaaa_init/`:
 // revision.ziggy
 .format_version = 1,
 .revision = "aaaaaaaaaaaa",
-.parents = [],
 .description = "create users",
 .created_utc = "2026-11-27T12:00:00Z",
 .backends = [.sqlite],
-.reversible = true,
 .transaction = .{ .sqlite = .always },
 ```
 
 ```sql
--- common.up.sql
+-- common.sql
 CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
 ```
 
-```sql
--- common.down.sql
-DROP TABLE users;
+List it in the ledger, `migrations/history.ziggy`, which sets the order:
+
+```ziggy
+.format_version = 1,
+.revisions = [
+  "aaaaaaaaaaaa",
+],
+```
+
+Then generate the schema snapshot and commit it with the migration:
+
+```console
+$ zig build sqlz -- schema write
 ```
 
 # [Write a query]($heading.id('write-a-query'))

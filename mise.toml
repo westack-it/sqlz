@@ -38,3 +38,8 @@ depends = ["//site:build"]
 [tasks."site:dev"]
 description = "Run the website dev server with live reload"
 run = "mise run //site:dev"
+
+[env]
+# Zig caches go to shared dirs in $HOME, not into the repo, in every shell.
+ZIG_LOCAL_CACHE_DIR = "{{env.HOME}}/.cache/.zig-cache"
+ZIG_LOCAL_PKG_DIR = "{{env.HOME}}/.cache/zig-pkg"

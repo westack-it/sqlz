@@ -31,15 +31,14 @@ where applicable. They never contain SQL text, parameter values, credentials, or
 full backend diagnostics. Callbacks are disabled by default and must not change
 operation semantics.
 
-Checkpoint lifecycle events include validation, bootstrap selection, bootstrap
-completion, historical adoption, and finalization. Safe fields are checkpoint ID,
-logical `through` revision, replacement-set digest, backend, duration, and outcome.
-They never contain checkpoint SQL or seed data.
+0.2 baseline events cover verification and empty-database bootstrap. Safe fields
+are baseline ID, `through` position and revision ID, backend, duration, and
+outcome. They never contain baseline SQL or seed data.
 
 Checker and CLI diagnostics are separate non-runtime values with stable codes,
 source spans, labels, notes, and human or versioned JSON rendering.
 
-Checkpoint diagnostics reserve stable categories for invalid replacement closure,
-catalog divergence, ambiguous selection, non-empty destination, adoption drift,
-finalized-ID reuse, unavailable pruned history, unsupported downgrade boundary,
-and registry/state fingerprint mismatch.
+Migration diagnostics reserve stable categories for ledger/directory mismatch,
+stale or missing schema snapshots, and applied state that is not a ledger prefix.
+0.2 baseline diagnostics add baseline catalog divergence, non-empty destination,
+tombstoned-ID reuse, and unavailable pruned history.

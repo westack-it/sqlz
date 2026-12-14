@@ -1,6 +1,6 @@
 # ADR 0022: Merge convergence and head-only query checking
 
-- Status: Accepted
+- Status: Superseded by [ADR 0044](0044-forward-only-linear-migrations-and-schema-snapshots.md)
 - Date: 2026-09-03
 
 ## Context

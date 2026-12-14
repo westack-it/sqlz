@@ -31,8 +31,8 @@ be replaced only by a new ADR. Records use [0000-template.md](0000-template.md).
 | [0018](0018-ziggy-for-versioned-project-metadata.md) | Ziggy metadata | Accepted |
 | [0019](0019-builtin-catalogs-supplements-and-polymorphism.md) | Catalog model | Accepted |
 | [0020](0020-source-oriented-diagnostics-and-machine-output.md) | Diagnostics and machine output | Accepted |
-| [0021](0021-manual-revision-dag-and-migration-file-layout.md) | Revision DAG and files | Accepted |
-| [0022](0022-merge-convergence-and-head-only-query-checking.md) | Merge convergence and head checking | Accepted |
+| [0021](0021-manual-revision-dag-and-migration-file-layout.md) | Revision DAG and files | Superseded by 0044 |
+| [0022](0022-merge-convergence-and-head-only-query-checking.md) | Merge convergence and head checking | Superseded by 0044 |
 | [0023](0023-migration-identity-checksums-and-state-schema.md) | Migration identity and state | Accepted |
 | [0024](0024-applied-state-and-operation-journal.md) | Applied state and journal | Accepted |
 | [0025](0025-migration-locking-transactions-and-timeouts.md) | Migration locking | Accepted |
@@ -46,7 +46,7 @@ be replaced only by a new ADR. Records use [0000-template.md](0000-template.md).
 | [0033](0033-connection-scoped-owned-rows.md) | Connection-scoped owned rows | Accepted |
 | [0034](0034-typed-sqlite-connection-options-and-pool-wrapper.md) | Connection options and pool wrapper | Accepted |
 | [0035](0035-derived-enum-codecs.md) | Derived enum codecs | Accepted |
-| [0036](0036-checkpoint-migrations-and-history-compaction.md) | Checkpoint migrations and history compaction | Proposed |
+| [0036](0036-checkpoint-migrations-and-history-compaction.md) | Checkpoint migrations and history compaction | Superseded by 0044 |
 | [0037](0037-offline-hooks-and-compose-backed-ci.md) | Offline hooks and Compose-backed CI | Accepted |
 | [0038](0038-postgresql-live-engine-conformance.md) | PostgreSQL live-engine conformance | Accepted |
 | [0039](0039-diagnostic-transport-and-codegen-boundary.md) | Diagnostic transport and codegen boundary | Accepted |
@@ -54,3 +54,4 @@ be replaced only by a new ADR. Records use [0000-template.md](0000-template.md).
 | [0041](0041-migration-manifest-and-graph-diagnostics.md) | Migration manifest and graph diagnostics | Accepted |
 | [0042](0042-backend-selection-ownership.md) | Backend selection ownership | Accepted |
 | [0043](0043-zig-0-17-toolchain-and-dependency-pins.md) | Zig 0.17 toolchain and dependency pins | Accepted |
+| [0044](0044-forward-only-linear-migrations-and-schema-snapshots.md) | Forward-only linear migrations and schema snapshots | Accepted |

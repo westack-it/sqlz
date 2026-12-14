@@ -8,13 +8,9 @@ const inputs = @import("sqlz_inputs");
 const migrations = @import("sqlz_migrations");
 const pg = @import("pg");
 const zqlite = @import("zqlite");
+const registrations_module = @import("sqlz_cli_registrations");
 
-const registration_marker = "--sqlz-build-registrations";
-
-const Registration = struct {
-    name: []const u8,
-    config_path: []const u8,
-};
+const Registration = registrations_module.Registration;
 
 const Options = struct {
     project: ?[]const u8 = null,
@@ -28,14 +24,14 @@ pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    const marker = findMarker(args) orelse return usage(error.MissingBuildRegistrations);
-    const registrations = try parseRegistrations(arena, args[marker + 1 ..]);
+    const marker = registrations_module.findMarker(args) orelse return usage(error.MissingBuildRegistrations);
+    const registrations = try registrations_module.parse(arena, args[marker + 1 ..]);
     if (marker < 3 or
         !std.mem.eql(u8, args[1], "bootstrap") or
         !std.mem.eql(u8, args[2], "postgres"))
         return usage(error.InvalidCommand);
     const options = try parseOptions(args[3..marker]);
-    const registration = try resolveRegistration(registrations, options.project);
+    const registration = try registrations_module.resolve(registrations, options.project);
     const sqlite_path = options.sqlite_path orelse return usage(error.MissingSqlitePath);
     const postgres_url = options.postgres_url orelse
         init.environ_map.get("DATABASE_URL") orelse return usage(error.MissingPostgresUrl);
@@ -57,22 +53,6 @@ fn inputFailure(project_inputs: *const inputs.Inputs, err: anyerror) anyerror {
     if (inputs.isBoundaryError(err))
         std.log.err("{s}: {t}", .{ project_inputs.failure_path orelse ".", err });
     return err;
-}
-
-fn findMarker(args: []const []const u8) ?usize {
-    for (args, 0..) |arg, index| if (std.mem.eql(u8, arg, registration_marker)) return index;
-    return null;
-}
-
-fn parseRegistrations(allocator: std.mem.Allocator, args: []const []const u8) ![]Registration {
-    if (args.len % 3 != 0) return error.InvalidBuildRegistration;
-    const registrations = try allocator.alloc(Registration, args.len / 3);
-    var index: usize = 0;
-    while (index < args.len) : (index += 3) {
-        if (!std.mem.eql(u8, args[index], "--registration")) return error.InvalidBuildRegistration;
-        registrations[index / 3] = .{ .name = args[index + 1], .config_path = args[index + 2] };
-    }
-    return registrations;
 }
 
 fn parseOptions(args: []const []const u8) !Options {
@@ -103,17 +83,6 @@ fn parseOptions(args: []const []const u8) !Options {
         }
     }
     return options;
-}
-
-fn resolveRegistration(registrations: []const Registration, requested: ?[]const u8) !Registration {
-    if (requested) |name| {
-        for (registrations) |registration|
-            if (std.mem.eql(u8, registration.name, name)) return registration;
-        return error.UnknownProject;
-    }
-    if (registrations.len == 0) return error.MissingProject;
-    if (registrations.len != 1) return error.AmbiguousProject;
-    return registrations[0];
 }
 
 fn run(
@@ -212,7 +181,7 @@ fn run(
     const search_path_sql = try schemaStatement(allocator, "SET LOCAL search_path TO ", destination_schema, "");
     defer allocator.free(search_path_sql);
     _ = try destination.exec(search_path_sql, .{});
-    try applyPostgresMigrations(allocator, &destination, &discovery);
+    try applyPostgresMigrations(&destination, &discovery);
 
     for (transfer.tables) |table| {
         const copied = try transferTable(allocator, source, &destination, table);
@@ -291,26 +260,17 @@ fn releaseLock(conn: *pg.Conn, project_id: []const u8) !void {
 }
 
 fn applyPostgresMigrations(
-    allocator: std.mem.Allocator,
     conn: *pg.Conn,
     discovery: *const migrations.Discovery,
 ) !void {
-    const graph = try allocator.alloc(migrations.Revision, discovery.revisions.len);
-    defer allocator.free(graph);
-    for (discovery.revisions, graph) |revision, *node| {
-        const manifest = revision.manifest.manifest();
-        node.* = .{ .id = manifest.revision, .parents = manifest.parents };
-    }
-    var order = try migrations.validateAndOrder(allocator, graph);
-    defer order.deinit();
-    for (order.indices) |index| {
-        const revision = &discovery.revisions[index];
+    // Discovery yields revisions in ledger order.
+    for (discovery.revisions) |*revision| {
         const manifest = revision.manifest.manifest();
         if (!migrations.targetsBackend(manifest, .postgres)) continue;
-        const common_up = migrations.DiscoveredRevision.executable(revision.common_up);
-        const postgres_up = migrations.DiscoveredRevision.executable(revision.postgres_up);
-        if (common_up.len != 0) _ = try conn.exec(common_up, .{});
-        if (postgres_up.len != 0) _ = try conn.exec(postgres_up, .{});
+        const common_sql = migrations.DiscoveredRevision.executable(revision.common_sql);
+        const postgres_sql = migrations.DiscoveredRevision.executable(revision.postgres_sql);
+        if (common_sql.len != 0) _ = try conn.exec(common_sql, .{});
+        if (postgres_sql.len != 0) _ = try conn.exec(postgres_sql, .{});
     }
 }
 

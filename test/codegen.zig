@@ -2,11 +2,26 @@ const std = @import("std");
 const codegen = @import("sqlz_codegen");
 const diagnostics = @import("sqlz_diagnostics");
 
+/// Commits the project's current snapshots, as `schema write` would. A
+/// project whose migrations are invalid keeps none, so its own diagnostics
+/// still surface first.
+fn writeTestSnapshots(dir: std.Io.Dir) !void {
+    var list: diagnostics.List = .init(std.testing.allocator, 100);
+    defer list.deinit();
+    _ = codegen.writeSnapshots(std.testing.allocator, std.testing.io, dir, "sqlz.ziggy", &list) catch return;
+}
+
+const single_ledger =
+    \\.format_version = 1,
+    \\.revisions = ["aaaaaaaaaaaa"],
+;
+
 test "generates a PostgreSQL-only project" {
     var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     try writeProject(&tmp, false);
 
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProject(
         std.testing.allocator,
         std.testing.io,
@@ -23,6 +38,7 @@ test "a runtime backend needs a checking profile" {
     defer tmp.cleanup();
     try writeProject(&tmp, false);
 
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProjectWithOptions(
         std.testing.allocator,
         std.testing.io,
@@ -32,6 +48,7 @@ test "a runtime backend needs a checking profile" {
         null,
     );
     std.testing.allocator.free(generated);
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.RuntimeBackendWithoutProfile, codegen.generateProjectWithOptions(
         std.testing.allocator,
         std.testing.io,
@@ -59,6 +76,7 @@ test "a query name repeats across directories as separate namespaces" {
         ,
     });
 
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProject(
         std.testing.allocator,
         std.testing.io,
@@ -86,6 +104,7 @@ test "a duplicate query variant points at both names" {
     });
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -116,6 +135,7 @@ test "project checking accumulates query diagnostics in source order" {
     try writeDiagnosticProject(&tmp, 10);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -132,7 +152,7 @@ test "project checking accumulates query diagnostics in source order" {
     try std.testing.expectEqual(@as(usize, 8), list.slice()[0].primary.?.start.column);
     try std.testing.expectEqual(@as(usize, 1), list.slice()[0].labels.len);
     try std.testing.expectEqualStrings(
-        "aaaaaaaaaaaa_create_users/common.up.sql",
+        "aaaaaaaaaaaa_create_users/common.sql",
         list.slice()[0].labels[0].span.path,
     );
     try std.testing.expectEqualStrings("did you mean `id`?", list.slice()[0].help.?);
@@ -145,6 +165,7 @@ test "project diagnostic limit above the default preserves all diagnostics" {
     try writeDiagnosticProject(&tmp, 1000);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -163,6 +184,7 @@ test "a diagnostic count equal to the limit is not truncated" {
     try writeDiagnosticProject(&tmp, 2);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -181,6 +203,7 @@ test "project diagnostic limit truncates deterministically" {
     try writeDiagnosticProject(&tmp, 1);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -200,6 +223,7 @@ test "PostgreSQL project syntax diagnostics preserve original source spans" {
     try writePostgresSyntaxDiagnosticProject(&tmp);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -223,6 +247,7 @@ test "catalog replay errors become source diagnostics with fixes" {
     try writeCatalogDiagnosticProject(&tmp);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -234,7 +259,7 @@ test "catalog replay errors become source diagnostics with fixes" {
     try std.testing.expectEqual(@as(usize, 1), list.slice().len);
     try std.testing.expectEqualStrings("C020", list.slice()[0].code);
     try std.testing.expectEqualStrings(
-        "aaaaaaaaaaaa_bad_index/common.up.sql",
+        "aaaaaaaaaaaa_bad_index/common.sql",
         list.slice()[0].primary.?.path,
     );
     try std.testing.expectEqual(@as(usize, 30), list.slice()[0].primary.?.start.offset);
@@ -251,6 +276,7 @@ test "duplicate catalog objects label their first declaration" {
     try writeDuplicateCatalogDiagnosticProject(&tmp);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -264,7 +290,7 @@ test "duplicate catalog objects label their first declaration" {
     try std.testing.expectEqualStrings("table `users` already exists", list.slice()[0].message);
     try std.testing.expectEqual(@as(usize, 1), list.slice()[0].labels.len);
     try std.testing.expectEqualStrings(
-        "aaaaaaaaaaaa_users/common.up.sql",
+        "aaaaaaaaaaaa_users/common.sql",
         list.slice()[0].labels[0].span.path,
     );
 }
@@ -275,6 +301,7 @@ test "semantic type conflicts label both SQL uses" {
     try writeConflictDiagnosticProject(&tmp);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -298,6 +325,7 @@ test "missing relations and ambiguous columns use specific diagnostics" {
     try writeRelationDiagnosticProject(&tmp);
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -318,6 +346,7 @@ test "portable project queries require matching backend contracts" {
     defer tmp.cleanup();
     try writeProject(&tmp, true);
 
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(
         error.IncompatibleBackendContract,
         codegen.generateProject(
@@ -337,6 +366,7 @@ test "portable codecs may bridge different backend scalar types" {
     const bindings = [_]codegen.CodecBinding{
         .{ .id = "user_id", .import_name = "sqlz_codec_user_id", .declaration = "UserId" },
     };
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProjectWithCodecs(
         std.testing.allocator,
         std.testing.io,
@@ -353,6 +383,7 @@ test "groups disjoint backend query variants" {
     defer tmp.cleanup();
     try writeVariantProject(&tmp, false);
 
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProject(
         std.testing.allocator,
         std.testing.io,
@@ -371,6 +402,7 @@ test "rejects backend variants with incompatible contracts" {
     defer tmp.cleanup();
     try writeVariantProject(&tmp, true);
 
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(
         error.IncompatibleBackendContract,
         codegen.generateProject(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy"),
@@ -384,6 +416,7 @@ test "generates PostgreSQL enum codecs and domain base types" {
     const bindings = [_]codegen.CodecBinding{
         .{ .id = "role", .import_name = "sqlz_codec_role", .declaration = "Role" },
     };
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProjectWithCodecs(
         std.testing.allocator,
         std.testing.io,
@@ -400,6 +433,7 @@ test "generates PostgreSQL array contracts" {
     var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     try writeArrayProject(&tmp);
+    try writeTestSnapshots(tmp.dir);
     const generated = try codegen.generateProject(
         std.testing.allocator,
         std.testing.io,
@@ -438,54 +472,39 @@ fn writeProject(tmp: *std.testing.TmpDir, mismatch: bool) !void {
         "migrations/aaaaaaaaaaaa_create_users",
         .{},
     );
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "migrations/history.ziggy", .data = single_ledger });
     defer migration.close(std.testing.io);
     try migration.writeFile(std.testing.io, .{
         .sub_path = "revision.ziggy",
         .data = if (mismatch)
             \\.format_version = 1,
             \\.revision = "aaaaaaaaaaaa",
-            \\.parents = [],
             \\.description = "create users",
             \\.created_utc = "2026-09-18T12:00:00Z",
             \\.backends = [.sqlite, .postgres],
-            \\.reversible = true,
             \\.transaction = .{ .sqlite = .always, .postgres = .always },
         else
             \\.format_version = 1,
             \\.revision = "aaaaaaaaaaaa",
-            \\.parents = [],
             \\.description = "create users",
             \\.created_utc = "2026-09-18T12:00:00Z",
             \\.backends = [.postgres],
-            \\.reversible = true,
             \\.transaction = .{ .postgres = .always },
         ,
     });
     if (mismatch) {
         try migration.writeFile(std.testing.io, .{
-            .sub_path = "sqlite.up.sql",
+            .sub_path = "sqlite.sql",
             .data = "CREATE TABLE users (id INTEGER PRIMARY KEY)",
         });
         try migration.writeFile(std.testing.io, .{
-            .sub_path = "sqlite.down.sql",
-            .data = "DROP TABLE users",
-        });
-        try migration.writeFile(std.testing.io, .{
-            .sub_path = "postgres.up.sql",
+            .sub_path = "postgres.sql",
             .data = "CREATE TABLE users (id TEXT PRIMARY KEY)",
-        });
-        try migration.writeFile(std.testing.io, .{
-            .sub_path = "postgres.down.sql",
-            .data = "DROP TABLE users",
         });
     } else {
         try migration.writeFile(std.testing.io, .{
-            .sub_path = "postgres.up.sql",
+            .sub_path = "postgres.sql",
             .data = "CREATE TABLE users (id BIGINT PRIMARY KEY, name TEXT NOT NULL)",
-        });
-        try migration.writeFile(std.testing.io, .{
-            .sub_path = "postgres.down.sql",
-            .data = "DROP TABLE users",
         });
     }
     var queries = try tmp.dir.createDirPathOpen(std.testing.io, "queries", .{});
@@ -531,35 +550,26 @@ fn writeCodecProject(tmp: *std.testing.TmpDir) !void {
         "migrations/aaaaaaaaaaaa_create_users",
         .{},
     );
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "migrations/history.ziggy", .data = single_ledger });
     defer migration.close(std.testing.io);
     try migration.writeFile(std.testing.io, .{
         .sub_path = "revision.ziggy",
         .data =
         \\.format_version = 1,
         \\.revision = "aaaaaaaaaaaa",
-        \\.parents = [],
         \\.description = "create users",
         \\.created_utc = "2026-09-18T12:00:00Z",
         \\.backends = [.sqlite, .postgres],
-        \\.reversible = true,
         \\.transaction = .{ .sqlite = .always, .postgres = .always },
         ,
     });
     try migration.writeFile(std.testing.io, .{
-        .sub_path = "sqlite.up.sql",
+        .sub_path = "sqlite.sql",
         .data = "CREATE TABLE users (id INTEGER PRIMARY KEY)",
     });
     try migration.writeFile(std.testing.io, .{
-        .sub_path = "sqlite.down.sql",
-        .data = "DROP TABLE users",
-    });
-    try migration.writeFile(std.testing.io, .{
-        .sub_path = "postgres.up.sql",
+        .sub_path = "postgres.sql",
         .data = "CREATE TABLE users (id TEXT PRIMARY KEY)",
-    });
-    try migration.writeFile(std.testing.io, .{
-        .sub_path = "postgres.down.sql",
-        .data = "DROP TABLE users",
     });
     var queries = try tmp.dir.createDirPathOpen(std.testing.io, "queries", .{});
     defer queries.close(std.testing.io);
@@ -597,27 +607,22 @@ fn writeVariantProject(tmp: *std.testing.TmpDir, mismatch: bool) !void {
         "migrations/aaaaaaaaaaaa_create_users",
         .{},
     );
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "migrations/history.ziggy", .data = single_ledger });
     defer migration.close(std.testing.io);
     try migration.writeFile(std.testing.io, .{
         .sub_path = "revision.ziggy",
         .data =
         \\.format_version = 1,
         \\.revision = "aaaaaaaaaaaa",
-        \\.parents = [],
         \\.description = "create users",
         \\.created_utc = "2026-09-18T12:00:00Z",
         \\.backends = [.sqlite, .postgres],
-        \\.reversible = true,
         \\.transaction = .{ .sqlite = .always, .postgres = .always },
         ,
     });
     try migration.writeFile(std.testing.io, .{
-        .sub_path = "common.up.sql",
+        .sub_path = "common.sql",
         .data = "CREATE TABLE users (id BIGINT PRIMARY KEY, name TEXT NOT NULL)",
-    });
-    try migration.writeFile(std.testing.io, .{
-        .sub_path = "common.down.sql",
-        .data = "DROP TABLE users",
     });
     var queries = try tmp.dir.createDirPathOpen(std.testing.io, "queries/users", .{});
     defer queries.close(std.testing.io);
@@ -667,29 +672,24 @@ fn writeCustomTypeProject(tmp: *std.testing.TmpDir) !void {
         "migrations/aaaaaaaaaaaa_create_users",
         .{},
     );
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "migrations/history.ziggy", .data = single_ledger });
     defer migration.close(std.testing.io);
     try migration.writeFile(std.testing.io, .{
         .sub_path = "revision.ziggy",
         .data =
         \\.format_version = 1,
         \\.revision = "aaaaaaaaaaaa",
-        \\.parents = [],
         \\.description = "create users",
         \\.created_utc = "2026-09-18T12:00:00Z",
         \\.backends = [.postgres],
-        \\.reversible = true,
         \\.transaction = .{ .postgres = .always },
         ,
     });
     try migration.writeFile(std.testing.io, .{
-        .sub_path = "postgres.up.sql",
+        .sub_path = "postgres.sql",
         .data = "CREATE DOMAIN app.user_id AS BIGINT;" ++
             "CREATE TYPE app.user_role AS ENUM ('member', 'admin');" ++
             "CREATE TABLE app.users (id app.user_id PRIMARY KEY, role app.user_role NOT NULL)",
-    });
-    try migration.writeFile(std.testing.io, .{
-        .sub_path = "postgres.down.sql",
-        .data = "DROP TABLE app.users; DROP TYPE app.user_role; DROP DOMAIN app.user_id",
     });
     var queries = try tmp.dir.createDirPathOpen(std.testing.io, "queries", .{});
     defer queries.close(std.testing.io);
@@ -724,27 +724,22 @@ fn writeArrayProject(tmp: *std.testing.TmpDir) !void {
         "migrations/aaaaaaaaaaaa_create_posts",
         .{},
     );
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "migrations/history.ziggy", .data = single_ledger });
     defer migration.close(std.testing.io);
     try migration.writeFile(std.testing.io, .{
         .sub_path = "revision.ziggy",
         .data =
         \\.format_version = 1,
         \\.revision = "aaaaaaaaaaaa",
-        \\.parents = [],
         \\.description = "create posts",
         \\.created_utc = "2026-09-18T12:00:00Z",
         \\.backends = [.postgres],
-        \\.reversible = true,
         \\.transaction = .{ .postgres = .always },
         ,
     });
     try migration.writeFile(std.testing.io, .{
-        .sub_path = "postgres.up.sql",
+        .sub_path = "postgres.sql",
         .data = "CREATE TABLE posts (id BIGINT PRIMARY KEY, tags TEXT[] NOT NULL, ratings INTEGER[])",
-    });
-    try migration.writeFile(std.testing.io, .{
-        .sub_path = "postgres.down.sql",
-        .data = "DROP TABLE posts",
     });
     var queries = try tmp.dir.createDirPathOpen(std.testing.io, "queries", .{});
     defer queries.close(std.testing.io);
@@ -777,22 +772,20 @@ fn writePostgresSyntaxDiagnosticProject(tmp: *std.testing.TmpDir) !void {
         "migrations/aaaaaaaaaaaa_create_users",
         .{},
     );
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "migrations/history.ziggy", .data = single_ledger });
     defer migration.close(std.testing.io);
     try migration.writeFile(std.testing.io, .{
         .sub_path = "revision.ziggy",
         .data =
         \\.format_version = 1,
         \\.revision = "aaaaaaaaaaaa",
-        \\.parents = [],
         \\.description = "create users",
         \\.created_utc = "2026-09-18T12:00:00Z",
         \\.backends = [.postgres],
-        \\.reversible = true,
         \\.transaction = .{ .postgres = .always },
         ,
     });
-    try migration.writeFile(std.testing.io, .{ .sub_path = "postgres.up.sql", .data = "CREATE TABLE users (id BIGINT PRIMARY KEY)" });
-    try migration.writeFile(std.testing.io, .{ .sub_path = "postgres.down.sql", .data = "DROP TABLE users" });
+    try migration.writeFile(std.testing.io, .{ .sub_path = "postgres.sql", .data = "CREATE TABLE users (id BIGINT PRIMARY KEY)" });
     var queries = try tmp.dir.createDirPathOpen(std.testing.io, "queries", .{});
     defer queries.close(std.testing.io);
     try queries.writeFile(std.testing.io, .{
@@ -824,27 +817,22 @@ fn writeDiagnosticProject(tmp: *std.testing.TmpDir, limit: u32) !void {
         "migrations/aaaaaaaaaaaa_create_users",
         .{},
     );
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "migrations/history.ziggy", .data = single_ledger });
     defer migration.close(std.testing.io);
     try migration.writeFile(std.testing.io, .{
         .sub_path = "revision.ziggy",
         .data =
         \\.format_version = 1,
         \\.revision = "aaaaaaaaaaaa",
-        \\.parents = [],
         \\.description = "create users",
         \\.created_utc = "2026-09-18T12:00:00Z",
         \\.backends = [.sqlite],
-        \\.reversible = true,
         \\.transaction = .{ .sqlite = .always },
         ,
     });
     try migration.writeFile(std.testing.io, .{
-        .sub_path = "common.up.sql",
+        .sub_path = "common.sql",
         .data = "CREATE TABLE users (id BIGINT PRIMARY KEY)",
-    });
-    try migration.writeFile(std.testing.io, .{
-        .sub_path = "common.down.sql",
-        .data = "DROP TABLE users",
     });
     var queries = try tmp.dir.createDirPathOpen(std.testing.io, "queries", .{});
     defer queries.close(std.testing.io);
@@ -885,27 +873,22 @@ fn writeCatalogDiagnosticProject(tmp: *std.testing.TmpDir) !void {
         "migrations/aaaaaaaaaaaa_bad_index",
         .{},
     );
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "migrations/history.ziggy", .data = single_ledger });
     defer migration.close(std.testing.io);
     try migration.writeFile(std.testing.io, .{
         .sub_path = "revision.ziggy",
         .data =
         \\.format_version = 1,
         \\.revision = "aaaaaaaaaaaa",
-        \\.parents = [],
         \\.description = "bad index",
         \\.created_utc = "2026-09-18T12:00:00Z",
         \\.backends = [.sqlite],
-        \\.reversible = true,
         \\.transaction = .{ .sqlite = .always },
         ,
     });
     try migration.writeFile(std.testing.io, .{
-        .sub_path = "common.up.sql",
+        .sub_path = "common.sql",
         .data = "CREATE INDEX missing_users ON users(id)",
-    });
-    try migration.writeFile(std.testing.io, .{
-        .sub_path = "common.down.sql",
-        .data = "DROP INDEX missing_users",
     });
 }
 
@@ -922,25 +905,23 @@ fn writeConflictDiagnosticProject(tmp: *std.testing.TmpDir) !void {
         ,
     });
     var migration = try tmp.dir.createDirPathOpen(std.testing.io, "migrations/aaaaaaaaaaaa_values", .{});
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "migrations/history.ziggy", .data = single_ledger });
     defer migration.close(std.testing.io);
     try migration.writeFile(std.testing.io, .{
         .sub_path = "revision.ziggy",
         .data =
         \\.format_version = 1,
         \\.revision = "aaaaaaaaaaaa",
-        \\.parents = [],
         \\.description = "values",
         \\.created_utc = "2026-09-18T12:00:00Z",
         \\.backends = [.sqlite],
-        \\.reversible = true,
         \\.transaction = .{ .sqlite = .always },
         ,
     });
     try migration.writeFile(std.testing.io, .{
-        .sub_path = "common.up.sql",
+        .sub_path = "common.sql",
         .data = "CREATE TABLE values_a (id BIGINT NOT NULL, label TEXT NOT NULL)",
     });
-    try migration.writeFile(std.testing.io, .{ .sub_path = "common.down.sql", .data = "DROP TABLE values_a" });
     var queries = try tmp.dir.createDirPathOpen(std.testing.io, "queries", .{});
     defer queries.close(std.testing.io);
     try queries.writeFile(std.testing.io, .{
@@ -979,27 +960,32 @@ fn writeDuplicateCatalogDiagnosticProject(tmp: *std.testing.TmpDir) !void {
     });
     var queries = try tmp.dir.createDirPathOpen(std.testing.io, "queries", .{});
     queries.close(std.testing.io);
-    const revisions = [_]struct { directory: []const u8, revision: []const u8, parents: []const u8 }{
-        .{ .directory = "migrations/aaaaaaaaaaaa_users", .revision = "aaaaaaaaaaaa", .parents = "[]" },
-        .{ .directory = "migrations/bbbbbbbbbbbb_duplicate", .revision = "bbbbbbbbbbbb", .parents = "[\"aaaaaaaaaaaa\"]" },
+    const revisions = [_]struct { directory: []const u8, revision: []const u8 }{
+        .{ .directory = "migrations/aaaaaaaaaaaa_users", .revision = "aaaaaaaaaaaa" },
+        .{ .directory = "migrations/bbbbbbbbbbbb_duplicate", .revision = "bbbbbbbbbbbb" },
     };
+    try tmp.dir.createDirPath(std.testing.io, "migrations");
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "migrations/history.ziggy",
+        .data =
+        \\.format_version = 1,
+        \\.revisions = ["aaaaaaaaaaaa", "bbbbbbbbbbbb"],
+        ,
+    });
     for (revisions) |revision| {
         var migration = try tmp.dir.createDirPathOpen(std.testing.io, revision.directory, .{});
         defer migration.close(std.testing.io);
         const manifest = try std.fmt.allocPrint(std.testing.allocator,
             \\.format_version = 1,
             \\.revision = "{s}",
-            \\.parents = {s},
             \\.description = "users",
             \\.created_utc = "2026-09-18T12:00:00Z",
             \\.backends = [.sqlite],
-            \\.reversible = true,
             \\.transaction = .{{ .sqlite = .always }},
-        , .{ revision.revision, revision.parents });
+        , .{revision.revision});
         defer std.testing.allocator.free(manifest);
         try migration.writeFile(std.testing.io, .{ .sub_path = "revision.ziggy", .data = manifest });
-        try migration.writeFile(std.testing.io, .{ .sub_path = "common.up.sql", .data = "CREATE TABLE users (id BIGINT)" });
-        try migration.writeFile(std.testing.io, .{ .sub_path = "common.down.sql", .data = "DROP TABLE users" });
+        try migration.writeFile(std.testing.io, .{ .sub_path = "common.sql", .data = "CREATE TABLE users (id BIGINT)" });
     }
 }
 
@@ -1016,25 +1002,23 @@ fn writeRelationDiagnosticProject(tmp: *std.testing.TmpDir) !void {
         ,
     });
     var migration = try tmp.dir.createDirPathOpen(std.testing.io, "migrations/aaaaaaaaaaaa_tables", .{});
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "migrations/history.ziggy", .data = single_ledger });
     defer migration.close(std.testing.io);
     try migration.writeFile(std.testing.io, .{
         .sub_path = "revision.ziggy",
         .data =
         \\.format_version = 1,
         \\.revision = "aaaaaaaaaaaa",
-        \\.parents = [],
         \\.description = "tables",
         \\.created_utc = "2026-09-18T12:00:00Z",
         \\.backends = [.sqlite],
-        \\.reversible = true,
         \\.transaction = .{ .sqlite = .always },
         ,
     });
     try migration.writeFile(std.testing.io, .{
-        .sub_path = "common.up.sql",
+        .sub_path = "common.sql",
         .data = "CREATE TABLE users (id BIGINT); CREATE TABLE profiles (id BIGINT)",
     });
-    try migration.writeFile(std.testing.io, .{ .sub_path = "common.down.sql", .data = "DROP TABLE profiles; DROP TABLE users" });
     var queries = try tmp.dir.createDirPathOpen(std.testing.io, "queries", .{});
     defer queries.close(std.testing.io);
     try queries.writeFile(std.testing.io, .{
@@ -1069,6 +1053,7 @@ test "query diagnostics point into the original file through a BOM, CRLF, tabs, 
     try tmp.dir.deleteFile(std.testing.io, "queries/b.sql");
     var list: diagnostics.List = .init(std.testing.allocator, 100);
     defer list.deinit();
+    try writeTestSnapshots(tmp.dir);
     try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
         std.testing.allocator,
         std.testing.io,
@@ -1097,4 +1082,92 @@ test "query diagnostics point into the original file through a BOM, CRLF, tabs, 
             "6 |     'é' AS label, iid FROM users\n" ++
             "  |                   ^^^\n",
     ) != null);
+}
+
+test "schema write creates missing snapshots and leaves current ones unchanged" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try writeProject(&tmp, false);
+
+    var list: diagnostics.List = .init(std.testing.allocator, 10);
+    defer list.deinit();
+    const first = try codegen.writeSnapshots(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy", &list);
+    try std.testing.expectEqual(codegen.SnapshotStatus.written, first.postgres.?);
+    try std.testing.expect(first.sqlite == null);
+
+    const text = try tmp.dir.readFileAlloc(std.testing.io, "migrations/schema.postgres.sql", std.testing.allocator, .limited(4096));
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.startsWith(u8, text, "-- sqlz schema snapshot, format 1."));
+    try std.testing.expect(std.mem.indexOf(u8, text, "-- head: aaaaaaaaaaaa\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "CREATE TABLE users (") != null);
+
+    const second = try codegen.writeSnapshots(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy", &list);
+    try std.testing.expectEqual(codegen.SnapshotStatus.current, second.postgres.?);
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "migrations/schema.postgres.sql", .data = "stale" });
+    const third = try codegen.writeSnapshots(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy", &list);
+    try std.testing.expectEqual(codegen.SnapshotStatus.written, third.postgres.?);
+    try std.testing.expectEqual(@as(usize, 0), list.slice().len);
+}
+
+test "schema write refuses an invalid ledger and writes nothing" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try writeProject(&tmp, false);
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "migrations/history.ziggy",
+        .data = ".format_version = 1,\n.revisions = [\"aaaaaaaaaaaa\", \"bbbbbbbbbbbb\"],\n",
+    });
+
+    var list: diagnostics.List = .init(std.testing.allocator, 10);
+    defer list.deinit();
+    try std.testing.expectError(
+        error.ProjectCheckFailed,
+        codegen.writeSnapshots(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy", &list),
+    );
+    try std.testing.expectEqualStrings("M038", list.slice()[0].code);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(std.testing.io, "migrations/schema.postgres.sql", .{}));
+}
+
+fn expectSnapshotDiagnostic(dir: std.Io.Dir, line: ?usize) !void {
+    var list: diagnostics.List = .init(std.testing.allocator, 10);
+    defer list.deinit();
+    try std.testing.expectError(error.ProjectCheckFailed, codegen.generateProjectWithCodecsAndDiagnostics(
+        std.testing.allocator,
+        std.testing.io,
+        dir,
+        "sqlz.ziggy",
+        &.{},
+        &list,
+    ));
+    try std.testing.expectEqual(@as(usize, 1), list.slice().len);
+    const diagnostic = list.slice()[0];
+    try std.testing.expectEqualStrings("M040", diagnostic.code);
+    try std.testing.expect(std.mem.indexOf(u8, diagnostic.help.?, "zig build sqlz -- schema write") != null);
+    if (line) |expected| {
+        try std.testing.expectEqualStrings("schema.postgres.sql", diagnostic.primary.?.path);
+        try std.testing.expectEqual(expected, diagnostic.primary.?.start.line);
+    } else try std.testing.expect(diagnostic.primary == null);
+}
+
+test "code generation fails on a missing or stale schema snapshot" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try writeProject(&tmp, false);
+    try expectSnapshotDiagnostic(tmp.dir, null);
+
+    try writeTestSnapshots(tmp.dir);
+    const generated = try codegen.generateProject(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy");
+    std.testing.allocator.free(generated);
+
+    // A migration edit without `schema write` leaves the committed snapshot stale.
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "migrations/aaaaaaaaaaaa_create_users/postgres.sql",
+        .data = "CREATE TABLE users (id BIGINT PRIMARY KEY, name TEXT NOT NULL, email TEXT)",
+    });
+    try expectSnapshotDiagnostic(tmp.dir, 7);
+    try std.testing.expectError(
+        error.StaleSchemaSnapshot,
+        codegen.generateProject(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy"),
+    );
 }

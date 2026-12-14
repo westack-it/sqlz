@@ -1,51 +1,77 @@
 ---
 .title = "Migrations",
-.description = "Lay out revisions the checker replays into a schema.",
+.description = "Order revisions in a ledger and commit the schema they produce.",
 .date = .date("2026-11-27T00:00:00"),
 .layout = "docs.shtml",
 ---
 
 >[]($block.attrs('warning'))
 >sqlz reads and replays migrations offline today, but it can't yet apply them
->to a database. Migration state, locking, `migrate upgrade` and
->`migrate downgrade` are planned for 0.1 and not implemented.
+>to a database. Migration state, locking and `migrate upgrade` are planned for
+>0.1 and not implemented.
 
 # [Revisions]($heading.id('revisions'))
 
-Migrations form an Alembic-style graph. Each revision is a directory under
-the configured `migrations` root with a manifest and its SQL:
+Migrations are forward-only and run in one order. Each revision is a
+directory under the configured `migrations` root with a manifest and its SQL:
 
 ```
 migrations/
+  history.ziggy
+  schema.sqlite.sql
+  schema.postgres.sql
   aaaaaaaaaaaa_example_schema/
     revision.ziggy
-    common.up.sql
-    common.down.sql
+    common.sql
 ```
 
 ```ziggy
 .format_version = 1,
 .revision = "aaaaaaaaaaaa",
-.parents = [],
 .description = "example schema",
 .created_utc = "2026-09-16T12:00:00Z",
 .backends = [.sqlite, .postgres],
-.reversible = true,
 .transaction = .{ .sqlite = .always, .postgres = .always },
 ```
 
-`common.*.sql` applies to every listed backend. Revisions can carry
-backend-specific SQL when the dialects differ.
+A revision runs `common.sql` and then `sqlite.sql` or `postgres.sql` when the
+dialects differ. There are no down migrations: fix a wrong revision with a new
+one.
 
-# [Branches and merges]($heading.id('branches'))
+# [The ledger]($heading.id('ledger'))
 
-A revision with several `.parents` merges branches. A revision without a
-child is a head. The checker validates the graph (missing parents, cycles,
-duplicate IDs) and orders it deterministically.
+`history.ziggy` lists every revision in the order it runs. The last entry is
+the head:
+
+```ziggy
+.format_version = 1,
+.revisions = [
+  "aaaaaaaaaaaa",
+  "bbbbbbbbbbbb",
+],
+```
+
+Append a new revision at the end. When two branches each add one, git reports
+a conflict in the ledger. Put your entry last and regenerate the snapshots.
+The checker rejects duplicate entries, entries without a directory and
+directories missing from the ledger.
+
+# [Schema snapshots]($heading.id('snapshots'))
+
+`schema.<backend>.sql` holds the schema the whole ledger produces, printed as
+canonical DDL. Regenerate it after every migration change and commit it:
+
+```console
+$ zig build sqlz -- schema write
+```
+
+The build fails with `M040` when a snapshot is missing or stale. The schema at
+any commit is then `git show <commit>:migrations/schema.sqlite.sql`, and pull
+requests show each schema change as a diff.
 
 # [Offline replay]($heading.id('offline-replay'))
 
-On every build the checker replays the supported DDL of the whole graph into
+On every build the checker replays the supported DDL of the whole ledger into
 an in-memory catalog per backend. That catalog is the schema your queries are
 checked against, so CI needs no database and no credentials.
 

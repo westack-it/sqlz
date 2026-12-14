@@ -326,3 +326,23 @@ fn unwrap(result: anytype) !@TypeOf(result.ok) {
         },
     };
 }
+
+// Committed schema snapshots must execute on the engine they describe.
+test "committed PostgreSQL schema snapshots execute on PostgreSQL" {
+    const paths = [_][]const u8{
+        "examples/migrations/schema.postgres.sql",
+        "test/fixtures/snapshots/migrations/schema.postgres.sql",
+        "test/fixtures/codegen/migrations/schema.postgres.sql",
+        "test/fixtures/bootstrap/migrations/schema.postgres.sql",
+    };
+    for (paths) |path| {
+        const script = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+        defer allocator.free(script);
+        var fixture = try Fixture.init();
+        defer fixture.deinit();
+        unwrap(fixture.conn.executeScript(script)) catch |err| {
+            std.debug.print("snapshot {s} failed to execute\n", .{path});
+            return err;
+        };
+    }
+}

@@ -21,7 +21,7 @@ Rows whose consumer is not implemented yet fix the rule that consumer must follo
 | Dynamic SQL identifiers | Schema or table names from configuration or catalogs inject SQL | Identifiers are validated or quoted by dialect-aware helpers, never concatenated raw; values are always bound | enforced for search path and bootstrap; required of migration state SQL |
 | State ownership | A database is migrated by the wrong project or with forged state | `project_id` identity and checksum checks; state lives in a dedicated schema/table set | slices 15-16 |
 | Schema privileges | Migration credentials exceed what deployment needs | Documented minimal privileges; sqlz never requests superuser or trigger disabling | slices 18-19 |
-| Destructive commands | Downgrade, stamp, repair, or bootstrap reset destroy data | Explicit confirmation, lock, and identity checks; fail closed on any mismatch | slices 26-27 |
+| Destructive commands | Stamp, repair, rebind, journal prune, or bootstrap reset destroy data or history evidence | Explicit confirmation, lock, and identity checks; fail closed on any mismatch | slices 26-27 |
 | Secrets | Connection strings or credentials leak into output | Never emitted in diagnostics, journals, telemetry, or JSON | enforced for current transports |
 | Journals | Persisted journals leak SQL text, values, or credentials | Journals record only stable codes, revision IDs, and hashes | slice 17 |
 | Telemetry | Events leak values or alter query semantics | Disabled by default; safe IDs and codes only; callback failure cannot change results | deferred to 0.2 |
@@ -49,13 +49,11 @@ dedicated PostgreSQL state schema has separately documentable ownership. Locks,
 identity checks, checksums, state-version checks, and confirmations fail closed.
 SQL migration files are trusted deployment code; sqlz does not sandbox DDL/DML.
 
-Checkpoint SQL is equally trusted and has a larger blast radius because it is a
-fresh-database bootstrap. Selection requires both missing sqlz state and an
-explicit empty-destination classification; sqlz never treats an arbitrary
-unmanaged schema as empty. Initialized sqlz state tables are allowed only when they
-contain no applied history, checkpoint evidence, or incomplete command. Checkpoint
-adoption executes no SQL and requires exact
-identity, replacement-set, checksum, and catalog fingerprints. Finalization cannot
+Schema snapshots are generated, reviewed text and are never executed by the
+migration runner. 0.2 baseline SQL is trusted like migration SQL and has a larger
+blast radius because it bootstraps a fresh database. Selection requires missing
+sqlz state and an explicit empty-destination classification; sqlz never treats an
+arbitrary unmanaged schema as empty. Pruning history behind a baseline cannot
 discover every deployment, so it requires an explicit operator assertion and
 confirmation, never automatic age-based pruning.
 
@@ -65,7 +63,7 @@ Connection strings, credentials, SQL text, and parameter values are never emitte
 to telemetry. Full backend errors remain available to callers but are documented
 as sensitive. Journals persist only stable safe codes/context. JSON diagnostics
 redact secrets and keep machine data on stdout with incidental logging on stderr.
-Checkpoint journals and tombstones contain revision IDs and hashes but never SQL
+Journals and ledger tombstones contain revision IDs and hashes but never SQL
 text, credentials, or database contents.
 
 Dependencies and builtin catalogs are pinned and reviewed. Release automation

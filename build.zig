@@ -92,7 +92,9 @@ pub fn build(b: *std.Build) !void {
     // libpg_query does not ship a Zig manifest. Zig still fetches its pinned
     // source package into zig-pkg; compile those sources for the selected target
     // instead of relying on a platform-specific prebuilt archive.
-    const libpg_query_root = b.path("zig-pkg/N-V-__8AABam8AGXKt6JaO4YJhtbE2eALOH3ykvUnCh-FnLG");
+    // Resolve through the package cache, which ZIG_LOCAL_PKG_DIR may move out of the repo.
+    const libpg_query_source = b.dependency("libpg_query_source", .{});
+    const libpg_query_root = libpg_query_source.path("");
     // libpg_query is always optimized. Its grammar and tree serializer
     // recurse once per nesting level, and unoptimized frames are large enough
     // that a few hundred levels overflow an 8 MiB stack. sqlz bounds nesting
@@ -125,7 +127,7 @@ pub fn build(b: *std.Build) !void {
     }
     libpg_query_mod.addCSourceFiles(.{
         .root = libpg_query_root,
-        .files = try libpgQuerySources(b),
+        .files = try libpgQuerySources(b, libpg_query_source.builder.root.root_dir.handle),
         .flags = libpg_query_flags.items,
     });
     const libpg_query = b.addLibrary(.{
@@ -269,6 +271,21 @@ pub fn build(b: *std.Build) !void {
     });
     b.installArtifact(codegen_exe);
 
+    const cli_registrations_mod = b.createModule(.{
+        .root_source_file = b.path("src/cli_registrations.zig"),
+        .target = host_target,
+        .optimize = optimize,
+    });
+    const schema_cli_mod = b.createModule(.{
+        .root_source_file = b.path("src/schema_cli.zig"),
+        .target = host_target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "sqlz_codegen", .module = codegen_mod },
+            .{ .name = "sqlz_diagnostics", .module = diagnostics_mod },
+            .{ .name = "sqlz_cli_registrations", .module = cli_registrations_mod },
+        },
+    });
     const cli_options = b.addOptions();
     cli_options.addOption(bool, "bootstrap_enabled", sqlite_enabled and postgres_enabled);
     const cli_imports: []const std.Build.Module.Import = if (sqlite_enabled and postgres_enabled) imports: {
@@ -296,6 +313,7 @@ pub fn build(b: *std.Build) !void {
                 .{ .name = "sqlz_migrations", .module = migrations_mod },
                 .{ .name = "pg", .module = host_pg.module("pg") },
                 .{ .name = "zqlite", .module = host_zqlite.module("zqlite") },
+                .{ .name = "sqlz_cli_registrations", .module = cli_registrations_mod },
             },
         });
         break :imports &.{std.Build.Module.Import{ .name = "sqlz_bootstrap_cli", .module = bootstrap_cli_mod }};
@@ -306,6 +324,8 @@ pub fn build(b: *std.Build) !void {
         .optimize = optimize,
         .imports = cli_imports,
     });
+    cli_root.addImport("sqlz_cli_registrations", cli_registrations_mod);
+    cli_root.addImport("sqlz_schema_cli", schema_cli_mod);
     cli_root.addOptions("sqlz_cli_options", cli_options);
     const cli_exe = b.addExecutable(.{ .name = "sqlz-cli", .root_module = cli_root });
     b.installArtifact(cli_exe);
@@ -396,7 +416,7 @@ pub fn build(b: *std.Build) !void {
     diagnostics_accumulated.expectExitCode(1);
     diagnostics_accumulated.expectStdOutMatch("\"code\":\"Q021\"");
     diagnostics_accumulated.expectStdOutMatch("\"line\":5,\"column\":8");
-    diagnostics_accumulated.expectStdOutMatch("aaaaaaaaaaaa_create_users/common.up.sql");
+    diagnostics_accumulated.expectStdOutMatch("aaaaaaaaaaaa_create_users/common.sql");
     diagnostics_accumulated.expectStdOutMatch("did you mean `id`?");
     diagnostics_accumulated.expectStdOutMatch("\"path\":\"a.sql\"");
     diagnostics_accumulated.expectStdOutMatch("\"code\":\"S099\"");
@@ -411,8 +431,8 @@ pub fn build(b: *std.Build) !void {
     diagnostics_migrations.expectExitCode(1);
     diagnostics_migrations.expectStdOutMatch("\"code\":\"M002\"");
     diagnostics_migrations.expectStdOutMatch("aaaaaaaaaaaa_invalid/revision.ziggy");
-    diagnostics_migrations.expectStdOutMatch("\"code\":\"M032\"");
-    diagnostics_migrations.expectStdOutMatch("bbbbbbbbbbbb_missing_parent/revision.ziggy");
+    diagnostics_migrations.expectStdOutMatch("\"code\":\"M011\"");
+    diagnostics_migrations.expectStdOutMatch("bbbbbbbbbbbb_draft_fields/revision.ziggy");
     diagnostics_migrations.expectStdErrEqual("");
     test_step.dependOn(&diagnostics_migrations.step);
     offline_step.dependOn(&diagnostics_migrations.step);
@@ -568,7 +588,7 @@ pub fn build(b: *std.Build) !void {
     const run_migrations = b.addRunArtifact(migration_tests);
     test_step.dependOn(&run_migrations.step);
     offline_step.dependOn(&run_migrations.step);
-    const migrations_step = b.step("test-migrations", "Run migration graph tests");
+    const migrations_step = b.step("test-migrations", "Run migration ledger and planner tests");
     migrations_step.dependOn(&run_migrations.step);
 
     const checker_tests = b.addTest(.{
@@ -687,6 +707,16 @@ pub fn build(b: *std.Build) !void {
     const generator_step = b.step("test-generator", "Run checked binding generator tests");
     generator_step.dependOn(&run_generator.step);
 
+    // The snapshot fixture's committed snapshots must match its migrations.
+    const snapshot_check = b.addRunArtifact(codegen_exe);
+    snapshot_check.setName("check committed schema snapshots");
+    snapshot_check.addFileArg(b.path("test/fixtures/snapshots/sqlz.ziggy"));
+    _ = snapshot_check.addOutputFileArg("snapshot_fixture_queries.zig");
+    sqlz_build.addProjectInputs(b, snapshot_check, b.path("test/fixtures/snapshots/sqlz.ziggy"));
+    snapshot_check.expectExitCode(0);
+    test_step.dependOn(&snapshot_check.step);
+    offline_step.dependOn(&snapshot_check.step);
+
     const run_codegen = b.addRunArtifact(codegen_exe);
     run_codegen.addFileArg(b.path("test/fixtures/codegen/sqlz.ziggy"));
     const generated_queries = run_codegen.addOutputFileArg("fixture_queries.zig");
@@ -778,6 +808,8 @@ pub fn build(b: *std.Build) !void {
             }),
         });
         const run_sqlite = b.addRunArtifact(sqlite_tests);
+        run_sqlite.setCwd(b.path("."));
+        for (committed_snapshots) |path| run_sqlite.addFileInput(b.path(b.fmt("{s}/schema.sqlite.sql", .{path})));
         test_step.dependOn(&run_sqlite.step);
         integration_step.dependOn(&run_sqlite.step);
         const sqlite_step = b.step("test-sqlite", "Run the SQLite runtime tests");
@@ -950,6 +982,11 @@ pub fn build(b: *std.Build) !void {
         postgres_integration_options.addOption(u16, "expected_major", postgres_test_major);
         postgres_integration_tests.root_module.addOptions("postgres_test_options", postgres_integration_options);
         const run_postgres_integration = b.addRunArtifact(postgres_integration_tests);
+        run_postgres_integration.setCwd(b.path("."));
+        for (committed_snapshots) |path| {
+            if (std.mem.indexOf(u8, path, "diagnostics") != null or std.mem.indexOf(u8, path, "build_api") != null) continue;
+            run_postgres_integration.addFileInput(b.path(b.fmt("{s}/schema.postgres.sql", .{path})));
+        }
         integration_step.dependOn(&run_postgres_integration.step);
         const postgres_integration_step = b.step("test-postgres-integration", "Run tests against PostgreSQL on localhost:55432");
         postgres_integration_step.dependOn(&run_postgres_integration.step);
@@ -1002,12 +1039,10 @@ fn glibcLacksStrlcpy(target: std.Target) bool {
     return target.os.version_range.linux.glibc.order(.{ .major = 2, .minor = 38, .patch = 0 }) == .lt;
 }
 
-fn libpgQuerySources(b: *std.Build) ![]const []const u8 {
-    const package = "zig-pkg/N-V-__8AABam8AGXKt6JaO4YJhtbE2eALOH3ykvUnCh-FnLG";
+fn libpgQuerySources(b: *std.Build, package: std.Io.Dir) ![]const []const u8 {
     var files: std.ArrayList([]const u8) = .empty;
     for ([_][]const u8{ "src", "src/postgres" }) |subdir| {
-        const path = b.pathJoin(&.{ package, subdir });
-        var dir = try std.Io.Dir.cwd().openDir(b.graph.io, path, .{ .iterate = true });
+        var dir = try package.openDir(b.graph.io, subdir, .{ .iterate = true });
         defer dir.close(b.graph.io);
         var iterator = dir.iterate();
         while (try iterator.next(b.graph.io)) |entry| {
@@ -1027,3 +1062,13 @@ fn libpgQuerySources(b: *std.Build) ![]const []const u8 {
     }.lessThan);
     return files.toOwnedSlice(b.allocator);
 }
+
+/// Migration roots whose committed schema snapshots the engine tests execute.
+const committed_snapshots = [_][]const u8{
+    "examples/migrations",
+    "test/fixtures/snapshots/migrations",
+    "test/fixtures/codegen/migrations",
+    "test/fixtures/bootstrap/migrations",
+    "test/fixtures/build_api/migrations",
+    "test/fixtures/diagnostics/project/migrations",
+};

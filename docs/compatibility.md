@@ -31,24 +31,22 @@ the detected `server_version_num` and enforce the same policy.
 
 Public Zig APIs follow Semantic Versioning. During 0.x, a minor release may change
 source APIs with release notes, while patch releases remain compatible. Persisted
-configuration, migration manifests, generated query metadata consumed across build
-steps, CLI JSON, and database state all carry independent format versions.
+configuration, migration manifests, the migration ledger, schema snapshot headers,
+generated query metadata consumed across build steps, CLI JSON, and database state
+all carry independent format versions.
 
 Persisted formats written by an earlier 0.x release remain readable by later 0.x
 releases through explicit format upgrades. Forward-incompatible newer formats are
 rejected, never guessed. Generated Zig is an implementation artifact and need not
 be source-compatible or committed.
 
-Checkpoint manifests, replacement metadata, state tombstones, and runtime bundle
-metadata are persisted formats. Ordinary format-1 revisions remain valid and keep
-their immutable meaning. Checkpoint support uses a newer manifest format rather
-than assigning replacement semantics to existing fields. Once a release accepts a
-checkpoint manifest or records checkpoint state, later 0.x releases must continue
-to read it or perform an explicit state/manifest upgrade. Finalized historical IDs
-remain reserved and cannot be reused. The versioned `migrations/history.ziggy`
-registry is likewise backward-readable persisted project metadata; deleting or
-rewriting entries without an explicit format-aware compaction operation is a
-compatibility violation.
+The `migrations/history.ziggy` ledger and the schema snapshot header are persisted
+formats with their own format versions. Snapshot bodies are generated output: a
+later release may change canonical printing only with a snapshot format bump, and
+`schema write` regenerates them. Ledger order of revisions merged into a default
+branch is immutable. In 0.2, IDs pruned behind a baseline stay in the ledger as
+tombstones and remain reserved; reusing or deleting them without an explicit
+format-aware compaction operation is a compatibility violation.
 
 Driver and Ziggy revisions are pinned. Updating a pin requires the relevant
 conformance, format, runtime, and generated-binding fixtures. Dropping a database

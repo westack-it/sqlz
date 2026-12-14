@@ -64,11 +64,9 @@ names beginning with `sqlz_` are reserved for the module's own declarations.
 It identifies migration ownership and never derives from a path or package name.
 Changing it is a database rebind operation, not an ordinary edit.
 
-Checkpoint selection needs no project-level enable flag: checked-in checkpoint
-manifests are validated whenever present and are eligible for empty-database
-bootstrap by default. Operators may disable selection per command with
-`--no-checkpoint`. Checkpoint/replacement metadata and `migrations/history.ziggy`
-participate in the semantic configuration fingerprint.
+The `migrations/history.ziggy` ledger participates in the semantic configuration
+fingerprint, because it defines revision order. Schema snapshots do not; they are
+derived from the ledger and checked against replay.
 
 ## Field contract
 
@@ -76,7 +74,7 @@ participate in the semantic configuration fingerprint.
 | --- | --- | --- |
 | `format_version` | positive integer | must be a supported configuration format |
 | `project_id` | string | required canonical UUIDv4 |
-| `migrations` | path string | one revision root |
+| `migrations` | path string | one revision root holding the ledger, snapshots, and revision directories |
 | `sql_roots` | map of identifier to path | aliases required and unique |
 | `zig_roots` | list of paths | roots scanned for embedded queries |
 | `backends` | map | at least one checking profile; every backend in a project's build runtime set needs one |
@@ -184,10 +182,10 @@ fails with S021, naming the file or root that crossed it.
 - `sqlz.ziggy` is first read under a fixed 1 MiB bound, since its own limits are
   unknown until it is parsed. It then counts toward `source_bytes` and
   `registered_source_bytes` like every other input.
-- `source_bytes` bounds each file the checker reads: the configuration, revision
-  manifests, migration SQL, named SQL, and every `.zig` file under a Zig root. A
-  read stops at the closer of this limit and the remaining total, so an oversized
-  file is never buffered whole.
+- `source_bytes` bounds each file the checker reads: the configuration, the
+  ledger, revision manifests, migration SQL, schema snapshots, named SQL, and every
+  `.zig` file under a Zig root. A read stops at the closer of this limit and the
+  remaining total, so an oversized file is never buffered whole.
 - `registered_source_bytes` bounds the sum of those reads.
 - `revisions` is checked while the migration root is listed, before any manifest
   is read.
@@ -207,10 +205,9 @@ fails with S021, naming the file or root that crossed it.
   an `if`/loop/`switch` directly in another's body, and each `else if` add
   one. The limit may not exceed 1024.
 - Both report S021 at the token that crossed the limit.
-Checkpoint manifests count toward the revision limit. Entries in
-`migrations/history.ziggy` have a separate count bounded by the same default
-10,000 limit in the initial implementation, and all checkpoint/history bytes count
-toward total registered source bytes.
+Ledger entries in `migrations/history.ziggy` count toward the `revisions` limit;
+0.2 baseline manifests and pruned ledger tombstones count toward it too. Ledger and
+snapshot bytes count toward `source_bytes` and `registered_source_bytes`.
 
 ## Multiple projects
 

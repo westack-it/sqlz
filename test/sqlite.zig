@@ -670,3 +670,25 @@ fn unwrap(result: anytype) !@TypeOf(result.ok) {
         },
     };
 }
+
+// Committed schema snapshots must execute on the engine they describe.
+test "committed SQLite schema snapshots execute on SQLite" {
+    const paths = [_][]const u8{
+        "examples/migrations/schema.sqlite.sql",
+        "test/fixtures/snapshots/migrations/schema.sqlite.sql",
+        "test/fixtures/codegen/migrations/schema.sqlite.sql",
+        "test/fixtures/bootstrap/migrations/schema.sqlite.sql",
+        "test/fixtures/build_api/migrations/schema.sqlite.sql",
+        "test/fixtures/diagnostics/project/migrations/schema.sqlite.sql",
+    };
+    for (paths) |path| {
+        const script = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, std.testing.allocator, .limited(1 << 20));
+        defer std.testing.allocator.free(script);
+        var conn = try sqlz.sqlite.open(std.testing.allocator, std.testing.io, ":memory:", .{});
+        defer conn.deinit();
+        unwrap(conn.executeScript(script)) catch |err| {
+            std.debug.print("snapshot {s} failed to execute\n", .{path});
+            return err;
+        };
+    }
+}

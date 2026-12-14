@@ -31,7 +31,7 @@ allocation and domain types.
 >[]($block.attrs('warning'))
 >sqlz is pre-release. Checking, generated bindings and both runtimes work for
 >the current SQL subset. Running migrations against a database (state,
->locking, upgrade and downgrade) is not implemented yet.
+>locking and upgrade) is not implemented yet.
 
 The [current-status table](https://github.com/westack-it/sqlz/blob/main/docs/README.md#current-implementation-status)
 in the design documents is the authority on what exists today.

@@ -4,7 +4,7 @@ const sqlz = @import("sqlz");
 /// The schema the checker replays offline, applied here at runtime so both
 /// halves of every example agree on the same tables. Migration execution is
 /// not part of this slice, so the examples run the revision SQL directly.
-pub const schema = @embedFile("migrations/aaaaaaaaaaaa_example_schema/common.up.sql");
+pub const schema = @embedFile("migrations/aaaaaaaaaaaa_example_schema/common.sql");
 
 pub const unwrap = sqlz.unwrap;
 
