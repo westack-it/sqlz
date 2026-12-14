@@ -1053,3 +1053,48 @@ test "query diagnostics point into the original file through a BOM, CRLF, tabs, 
             "  |                   ^^^\n",
     ) != null);
 }
+
+test "schema write creates missing snapshots and leaves current ones unchanged" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try writeProject(&tmp, false);
+
+    var list: diagnostics.List = .init(std.testing.allocator, 10);
+    defer list.deinit();
+    const first = try codegen.writeSnapshots(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy", &list);
+    try std.testing.expectEqual(codegen.SnapshotStatus.written, first.postgres.?);
+    try std.testing.expect(first.sqlite == null);
+
+    const text = try tmp.dir.readFileAlloc(std.testing.io, "migrations/schema.postgres.sql", std.testing.allocator, .limited(4096));
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.startsWith(u8, text, "-- sqlz schema snapshot, format 1."));
+    try std.testing.expect(std.mem.indexOf(u8, text, "-- head: aaaaaaaaaaaa\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "CREATE TABLE users (") != null);
+
+    const second = try codegen.writeSnapshots(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy", &list);
+    try std.testing.expectEqual(codegen.SnapshotStatus.current, second.postgres.?);
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "migrations/schema.postgres.sql", .data = "stale" });
+    const third = try codegen.writeSnapshots(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy", &list);
+    try std.testing.expectEqual(codegen.SnapshotStatus.written, third.postgres.?);
+    try std.testing.expectEqual(@as(usize, 0), list.slice().len);
+}
+
+test "schema write refuses an invalid ledger and writes nothing" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try writeProject(&tmp, false);
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "migrations/history.ziggy",
+        .data = ".format_version = 1,\n.revisions = [\"aaaaaaaaaaaa\", \"bbbbbbbbbbbb\"],\n",
+    });
+
+    var list: diagnostics.List = .init(std.testing.allocator, 10);
+    defer list.deinit();
+    try std.testing.expectError(
+        error.ProjectCheckFailed,
+        codegen.writeSnapshots(std.testing.allocator, std.testing.io, tmp.dir, "sqlz.ziggy", &list),
+    );
+    try std.testing.expectEqualStrings("M038", list.slice()[0].code);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(std.testing.io, "migrations/schema.postgres.sql", .{}));
+}

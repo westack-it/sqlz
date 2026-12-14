@@ -149,18 +149,10 @@ fn generateLoaded(
         return error.RuntimeBackendWithoutProfile;
     if (options.runtime.postgres and project.backends.postgres == null)
         return error.RuntimeBackendWithoutProfile;
-    const limits: checker.parser.Limits = .{
-        .tokens = project.limits.tokens_per_source,
-        .nesting = project.limits.nesting_depth,
-    };
-    const sqlite_dialect: checker.SqliteDialect = if (project.backends.sqlite) |sqlite| .{
-        .profile = checker.SqliteProfile.fromString(sqlite.profile) orelse unreachable,
-        .limits = limits,
-    } else .{ .limits = limits };
-    const postgres_dialect: checker.PostgresDialect = if (project.backends.postgres) |postgres| .{
-        .profile = checker.PostgresProfile.fromString(postgres.profile) orelse unreachable,
-        .limits = limits,
-    } else .{ .limits = limits };
+    const dialects = projectDialects(project);
+    const limits = dialects.limits;
+    const sqlite_dialect = dialects.sqlite;
+    const postgres_dialect = dialects.postgres;
 
     // Codec IDs and build bindings are one to one: the Ziggy file owns the
     // database patterns, `build.zig` owns the Zig declaration, and neither side
@@ -213,41 +205,10 @@ fn generateLoaded(
     }
 
     const io = project_inputs.io;
-    var migration_dir = try project_inputs.openRoot(project.migrations);
-    defer migration_dir.close(io);
-    var migration_discovery = if (diagnostic_list) |list|
-        try migrations.discoverWithDiagnostics(allocator, project_inputs, migration_dir, list)
-    else
-        try migrations.discover(allocator, project_inputs, migration_dir);
-    defer migration_discovery.deinit();
-    if (diagnostic_list) |list| if (list.slice().len != 0) return error.ProjectCheckFailed;
-    try checkMigrationLimits(&migration_discovery, limits, diagnostic_list);
-    if (diagnostic_list) |list| if (list.slice().len != 0) return error.ProjectCheckFailed;
-    var sqlite_schema: ?catalog.Catalog = if (project.backends.sqlite != null)
-        checker.replayDiscoveredSqliteWithDialect(allocator, &migration_discovery, sqlite_dialect) catch |err| {
-            if (diagnostic_list) |list| {
-                if (try checker.appendCatalogDiagnostic(allocator, err, &migration_discovery, .sqlite, list))
-                    return error.ProjectCheckFailed;
-            }
-            return err;
-        }
-    else
-        null;
-    defer if (sqlite_schema) |*schema| schema.deinit();
-    var postgres_schema: ?catalog.Catalog = if (project.backends.postgres != null)
-        checker.replayDiscoveredPostgresWithOptions(allocator, &migration_discovery, .{
-            .dialect = postgres_dialect,
-            .search_path = project.backends.postgres.?.search_path,
-        }) catch |err| {
-            if (diagnostic_list) |list| {
-                if (try checker.appendCatalogDiagnostic(allocator, err, &migration_discovery, .postgres, list))
-                    return error.ProjectCheckFailed;
-            }
-            return err;
-        }
-    else
-        null;
-    defer if (postgres_schema) |*schema| schema.deinit();
+    var replayed = try replayMigrations(allocator, project, project_inputs, dialects, diagnostic_list);
+    defer replayed.deinit();
+    const sqlite_schema = replayed.sqlite_schema;
+    const postgres_schema = replayed.postgres_schema;
 
     for (project.zig_roots) |zig_root| {
         var zig_dir = try project_inputs.openRoot(zig_root);
@@ -495,6 +456,102 @@ fn appendLimitDiagnostic(
     return false;
 }
 
+const Dialects = struct {
+    limits: checker.parser.Limits,
+    sqlite: checker.SqliteDialect,
+    postgres: checker.PostgresDialect,
+};
+
+fn projectDialects(project: *const config.Config) Dialects {
+    const limits: checker.parser.Limits = .{
+        .tokens = project.limits.tokens_per_source,
+        .nesting = project.limits.nesting_depth,
+    };
+    return .{
+        .limits = limits,
+        .sqlite = if (project.backends.sqlite) |sqlite| .{
+            .profile = checker.SqliteProfile.fromString(sqlite.profile) orelse unreachable,
+            .limits = limits,
+        } else .{ .limits = limits },
+        .postgres = if (project.backends.postgres) |postgres| .{
+            .profile = checker.PostgresProfile.fromString(postgres.profile) orelse unreachable,
+            .limits = limits,
+        } else .{ .limits = limits },
+    };
+}
+
+/// The project's migrations, discovered in ledger order and replayed into one
+/// catalog per checked backend.
+pub const ReplayedMigrations = struct {
+    discovery: migrations.Discovery,
+    sqlite_schema: ?catalog.Catalog,
+    postgres_schema: ?catalog.Catalog,
+
+    pub fn schema(self: *const ReplayedMigrations, backend: migrations.Backend) ?*const catalog.Catalog {
+        return switch (backend) {
+            .sqlite => if (self.sqlite_schema) |*value| value else null,
+            .postgres => if (self.postgres_schema) |*value| value else null,
+        };
+    }
+
+    pub fn deinit(self: *ReplayedMigrations) void {
+        if (self.sqlite_schema) |*value| value.deinit();
+        if (self.postgres_schema) |*value| value.deinit();
+        self.discovery.deinit();
+        self.* = undefined;
+    }
+};
+
+fn replayMigrations(
+    allocator: std.mem.Allocator,
+    project: *const config.Config,
+    project_inputs: *sqlz_inputs.Inputs,
+    dialects: Dialects,
+    diagnostic_list: ?*diagnostics.List,
+) !ReplayedMigrations {
+    const io = project_inputs.io;
+    var migration_dir = try project_inputs.openRoot(project.migrations);
+    defer migration_dir.close(io);
+    var migration_discovery = if (diagnostic_list) |list|
+        try migrations.discoverWithDiagnostics(allocator, project_inputs, migration_dir, list)
+    else
+        try migrations.discover(allocator, project_inputs, migration_dir);
+    errdefer migration_discovery.deinit();
+    if (diagnostic_list) |list| if (list.slice().len != 0) return error.ProjectCheckFailed;
+    try checkMigrationLimits(&migration_discovery, dialects.limits, diagnostic_list);
+    if (diagnostic_list) |list| if (list.slice().len != 0) return error.ProjectCheckFailed;
+    var sqlite_schema: ?catalog.Catalog = if (project.backends.sqlite != null)
+        checker.replayDiscoveredSqliteWithDialect(allocator, &migration_discovery, dialects.sqlite) catch |err| {
+            if (diagnostic_list) |list| {
+                if (try checker.appendCatalogDiagnostic(allocator, err, &migration_discovery, .sqlite, list))
+                    return error.ProjectCheckFailed;
+            }
+            return err;
+        }
+    else
+        null;
+    errdefer if (sqlite_schema) |*schema| schema.deinit();
+    var postgres_schema: ?catalog.Catalog = if (project.backends.postgres != null)
+        checker.replayDiscoveredPostgresWithOptions(allocator, &migration_discovery, .{
+            .dialect = dialects.postgres,
+            .search_path = project.backends.postgres.?.search_path,
+        }) catch |err| {
+            if (diagnostic_list) |list| {
+                if (try checker.appendCatalogDiagnostic(allocator, err, &migration_discovery, .postgres, list))
+                    return error.ProjectCheckFailed;
+            }
+            return err;
+        }
+    else
+        null;
+    errdefer if (postgres_schema) |*schema| schema.deinit();
+    return .{
+        .discovery = migration_discovery,
+        .sqlite_schema = sqlite_schema,
+        .postgres_schema = postgres_schema,
+    };
+}
+
 /// Checks every migration SQL file against the token and nesting limits, in
 /// the dialect it is parsed in: common files with the shared PostgreSQL
 /// grammar, backend files with their own.
@@ -647,4 +704,103 @@ fn valuesEqual(left: []const analysis.ResultColumn, right: []const analysis.Resu
 fn findBinding(bindings: []const CodecBinding, id: []const u8) ?CodecBinding {
     for (bindings) |binding| if (std.mem.eql(u8, binding.id, id)) return binding;
     return null;
+}
+
+/// The committed snapshot file for `backend`, relative to the migration root.
+pub fn snapshotFile(backend: migrations.Backend) []const u8 {
+    return switch (backend) {
+        .sqlite => "schema.sqlite.sql",
+        .postgres => "schema.postgres.sql",
+    };
+}
+
+/// Renders the canonical snapshot of a replayed backend catalog.
+pub fn renderSnapshot(
+    allocator: std.mem.Allocator,
+    replayed: *const ReplayedMigrations,
+    backend: migrations.Backend,
+) ![]u8 {
+    const schema = replayed.schema(backend) orelse return error.BackendNotSelected;
+    const head = replayed.discovery.head() orelse return error.EmptyLedger;
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
+    try catalog.snapshot.write(allocator, &output.writer, schema, .{
+        .backend = @tagName(backend),
+        .head = head.id(),
+    });
+    return output.toOwnedSlice();
+}
+
+pub const SnapshotStatus = enum { written, current };
+
+/// What `schema write` did for each checked backend; null for an unchecked one.
+pub const SnapshotWrite = struct {
+    sqlite: ?SnapshotStatus = null,
+    postgres: ?SnapshotStatus = null,
+};
+
+/// Replays the project's ledger and rewrites every stale or missing snapshot
+/// in its migration root. This is the only path that writes snapshots; the
+/// build compares them and never writes into the source tree.
+pub fn writeSnapshots(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    project_dir: std.Io.Dir,
+    config_name: []const u8,
+    diagnostic_list: *diagnostics.List,
+) !SnapshotWrite {
+    var loaded = try config.load(allocator, io, project_dir, config_name);
+    defer loaded.deinit();
+    const project = loaded.config();
+    var project_inputs = try sqlz_inputs.Inputs.init(allocator, io, project_dir, .fromConfig(project.limits));
+    defer project_inputs.deinit();
+    return writeLoadedSnapshots(allocator, &loaded, &project_inputs, config_name, diagnostic_list) catch |err| {
+        if (try project_inputs.appendDiagnostic(diagnostic_list, err)) return error.ProjectCheckFailed;
+        return err;
+    };
+}
+
+fn writeLoadedSnapshots(
+    allocator: std.mem.Allocator,
+    loaded: *const config.Loaded,
+    project_inputs: *sqlz_inputs.Inputs,
+    config_name: []const u8,
+    diagnostic_list: *diagnostics.List,
+) !SnapshotWrite {
+    const project = loaded.config();
+    const io = project_inputs.io;
+    diagnostic_list.setLimit(std.math.cast(usize, project.limits.diagnostics) orelse return error.InvalidLimit);
+    try project_inputs.register(config_name, loaded.source_len);
+    var replayed = try replayMigrations(allocator, project, project_inputs, projectDialects(project), diagnostic_list);
+    defer replayed.deinit();
+
+    var migration_dir = try project_inputs.openRoot(project.migrations);
+    defer migration_dir.close(io);
+    var result: SnapshotWrite = .{};
+    for ([_]migrations.Backend{ .sqlite, .postgres }) |backend| {
+        if (replayed.schema(backend) == null) continue;
+        const rendered = try renderSnapshot(allocator, &replayed, backend);
+        defer allocator.free(rendered);
+        const existing = try project_inputs.readOptional(allocator, migration_dir, snapshotFile(backend));
+        defer allocator.free(existing);
+        const status: SnapshotStatus = if (std.mem.eql(u8, existing, rendered)) .current else blk: {
+            try writeAtomic(io, migration_dir, snapshotFile(backend), rendered);
+            break :blk .written;
+        };
+        switch (backend) {
+            .sqlite => result.sqlite = status,
+            .postgres => result.postgres = status,
+        }
+    }
+    return result;
+}
+
+fn writeAtomic(io: std.Io, dir: std.Io.Dir, sub_path: []const u8, data: []const u8) !void {
+    var atomic = try dir.createFileAtomic(io, sub_path, .{ .replace = true });
+    defer atomic.deinit(io);
+    var buffer: [4096]u8 = undefined;
+    var file_writer = atomic.file.writer(io, &buffer);
+    try file_writer.interface.writeAll(data);
+    try file_writer.interface.flush();
+    try atomic.replace(io);
 }

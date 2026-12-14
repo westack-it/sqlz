@@ -271,6 +271,21 @@ pub fn build(b: *std.Build) !void {
     });
     b.installArtifact(codegen_exe);
 
+    const cli_registrations_mod = b.createModule(.{
+        .root_source_file = b.path("src/cli_registrations.zig"),
+        .target = host_target,
+        .optimize = optimize,
+    });
+    const schema_cli_mod = b.createModule(.{
+        .root_source_file = b.path("src/schema_cli.zig"),
+        .target = host_target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "sqlz_codegen", .module = codegen_mod },
+            .{ .name = "sqlz_diagnostics", .module = diagnostics_mod },
+            .{ .name = "sqlz_cli_registrations", .module = cli_registrations_mod },
+        },
+    });
     const cli_options = b.addOptions();
     cli_options.addOption(bool, "bootstrap_enabled", sqlite_enabled and postgres_enabled);
     const cli_imports: []const std.Build.Module.Import = if (sqlite_enabled and postgres_enabled) imports: {
@@ -298,6 +313,7 @@ pub fn build(b: *std.Build) !void {
                 .{ .name = "sqlz_migrations", .module = migrations_mod },
                 .{ .name = "pg", .module = host_pg.module("pg") },
                 .{ .name = "zqlite", .module = host_zqlite.module("zqlite") },
+                .{ .name = "sqlz_cli_registrations", .module = cli_registrations_mod },
             },
         });
         break :imports &.{std.Build.Module.Import{ .name = "sqlz_bootstrap_cli", .module = bootstrap_cli_mod }};
@@ -308,6 +324,8 @@ pub fn build(b: *std.Build) !void {
         .optimize = optimize,
         .imports = cli_imports,
     });
+    cli_root.addImport("sqlz_cli_registrations", cli_registrations_mod);
+    cli_root.addImport("sqlz_schema_cli", schema_cli_mod);
     cli_root.addOptions("sqlz_cli_options", cli_options);
     const cli_exe = b.addExecutable(.{ .name = "sqlz-cli", .root_module = cli_root });
     b.installArtifact(cli_exe);

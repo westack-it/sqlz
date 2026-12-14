@@ -8,13 +8,9 @@ const inputs = @import("sqlz_inputs");
 const migrations = @import("sqlz_migrations");
 const pg = @import("pg");
 const zqlite = @import("zqlite");
+const registrations_module = @import("sqlz_cli_registrations");
 
-const registration_marker = "--sqlz-build-registrations";
-
-const Registration = struct {
-    name: []const u8,
-    config_path: []const u8,
-};
+const Registration = registrations_module.Registration;
 
 const Options = struct {
     project: ?[]const u8 = null,
@@ -28,14 +24,14 @@ pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    const marker = findMarker(args) orelse return usage(error.MissingBuildRegistrations);
-    const registrations = try parseRegistrations(arena, args[marker + 1 ..]);
+    const marker = registrations_module.findMarker(args) orelse return usage(error.MissingBuildRegistrations);
+    const registrations = try registrations_module.parse(arena, args[marker + 1 ..]);
     if (marker < 3 or
         !std.mem.eql(u8, args[1], "bootstrap") or
         !std.mem.eql(u8, args[2], "postgres"))
         return usage(error.InvalidCommand);
     const options = try parseOptions(args[3..marker]);
-    const registration = try resolveRegistration(registrations, options.project);
+    const registration = try registrations_module.resolve(registrations, options.project);
     const sqlite_path = options.sqlite_path orelse return usage(error.MissingSqlitePath);
     const postgres_url = options.postgres_url orelse
         init.environ_map.get("DATABASE_URL") orelse return usage(error.MissingPostgresUrl);
@@ -57,22 +53,6 @@ fn inputFailure(project_inputs: *const inputs.Inputs, err: anyerror) anyerror {
     if (inputs.isBoundaryError(err))
         std.log.err("{s}: {t}", .{ project_inputs.failure_path orelse ".", err });
     return err;
-}
-
-fn findMarker(args: []const []const u8) ?usize {
-    for (args, 0..) |arg, index| if (std.mem.eql(u8, arg, registration_marker)) return index;
-    return null;
-}
-
-fn parseRegistrations(allocator: std.mem.Allocator, args: []const []const u8) ![]Registration {
-    if (args.len % 3 != 0) return error.InvalidBuildRegistration;
-    const registrations = try allocator.alloc(Registration, args.len / 3);
-    var index: usize = 0;
-    while (index < args.len) : (index += 3) {
-        if (!std.mem.eql(u8, args[index], "--registration")) return error.InvalidBuildRegistration;
-        registrations[index / 3] = .{ .name = args[index + 1], .config_path = args[index + 2] };
-    }
-    return registrations;
 }
 
 fn parseOptions(args: []const []const u8) !Options {
@@ -103,17 +83,6 @@ fn parseOptions(args: []const []const u8) !Options {
         }
     }
     return options;
-}
-
-fn resolveRegistration(registrations: []const Registration, requested: ?[]const u8) !Registration {
-    if (requested) |name| {
-        for (registrations) |registration|
-            if (std.mem.eql(u8, registration.name, name)) return registration;
-        return error.UnknownProject;
-    }
-    if (registrations.len == 0) return error.MissingProject;
-    if (registrations.len != 1) return error.AmbiguousProject;
-    return registrations[0];
 }
 
 fn run(
