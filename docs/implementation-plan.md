@@ -115,7 +115,7 @@ or PostgreSQL. Production-ready means:
 | 11. PostgreSQL runtime conformance | Partial | Full |
 | 12. Build invalidation and atomic cache | Partial | Reduced: no cross compilation or baseline inputs |
 | 13. Migration design gates | Not started | Reduced: ordinary state, lock, and journal decisions only |
-| 14. Ledger and forward-only planner | Partial (DAG code needs rework) | Full |
+| 14. Ledger and forward-only planner | Complete | Full |
 | 15. Migration identity and checksums | Not started | Full, with a fixed builtin-semantics version instead of supplements |
 | 16. Database state store | Not started | Full |
 | 17. Operation journal and recovery | Not started | Full, except confirmed pruning |
@@ -330,7 +330,9 @@ configured limits.
 
 ### 4. Complete the documented SQL and migration-DDL surface
 
-**Status:** Partial
+**Status:** Partial (schema snapshot printer, `schema write`, and the M040
+stale-snapshot check are implemented; snapshot fidelity for foreign keys,
+defaults, checks, and typmods is tracked as `3064194`)
 
 **Depends on:** Slice 3; the schema-snapshot deliverables also depend on the slice
 14 ledger
@@ -648,7 +650,7 @@ open architectural decision required by slices 14-29.
 
 ### 14. Implement the ledger and forward-only planner
 
-**Status:** Partial; discovery exists but implements the superseded DAG format
+**Status:** Complete (ledger discovery and `migrations.plan`)
 
 **Depends on:** Slices 2 and 13
 
@@ -1177,7 +1179,7 @@ bootstrap is the single documented exception until slice 28 lands.
 | Promise or contract | Current state | Closing slice | Release |
 | --- | --- | --- | --- |
 | Full documented query/DDL subset, opaque directives, and schema snapshots | A practical subset exists; unsupported gaps remain and no snapshot printer exists | 4 | 0.1 (reduced); full surface 0.2 |
-| Forward-only ledger format | Discovery, fixtures, and the example still use the superseded parent DAG with up/down files | 14 | 0.1 |
+| Schema snapshot fidelity | Snapshots print what the catalog models; foreign keys, defaults, checks, typmods, composite UNIQUE, and schemas are not modelled | 4 | 0.1 |
 | Versioned builtin catalogs and supplements | Narrow hard-coded semantics exist; supplements are not loaded | 5 | 0.2 |
 | Complete diagnostics and warning policy | Core cases are rich; some failures are generic and warnings are absent | 6 | 0.1 (reduced); full warnings 0.2 |
 | General codecs and documented builtin application types | Derived enums work; general codecs and UUID are absent | 7 | 0.1 |

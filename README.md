@@ -105,14 +105,16 @@ Queries authored as Zig declarations are checked the same way, and their
 order, nullability, and type, so a declaration cannot drift from the query it
 sits beside.
 
-Migration discovery currently means loading revision manifests, validating and
-ordering a revision DAG, and replaying supported DDL into offline SQLite and
-PostgreSQL catalogs. That code predates
-[ADR 0044](docs/adr/0044-forward-only-linear-migrations-and-schema-snapshots.md)
-and must move to the ordered `migrations/history.ziggy` ledger and committed schema
-snapshots. It does not migrate a database: persistent migration state, target
-planning, locking, checksums, journals, upgrade runners, and runtime migration
-bundles remain to be implemented.
+Migration discovery follows
+[ADR 0044](docs/adr/0044-forward-only-linear-migrations-and-schema-snapshots.md):
+revisions are applied in the order of the `migrations/history.ziggy` ledger and
+replayed offline into SQLite and PostgreSQL catalogs. Each checked backend commits
+a generated `migrations/schema.<backend>.sql` snapshot, so the layout at any commit
+is readable from git; `zig build sqlz -- schema write` regenerates it and the build
+fails when it is stale. A backend-neutral forward-only planner resolves targets
+against applied state. Nothing migrates a database yet: persistent migration
+state, checksums, locking, journals, upgrade runners, and runtime migration bundles
+remain to be implemented.
 
 `zig build sqlz -- bootstrap postgres` is an initial partial operational command,
 not the full CLI. It can route a registered project, replay a transactional

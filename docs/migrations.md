@@ -42,8 +42,8 @@ operations such as `CREATE INDEX CONCURRENTLY` and leaves boundary control to th
 runner. Empty revisions are rejected.
 
 No sqlz release has shipped. Format 1 therefore means this shape. The earlier
-draft fields `parents` and `reversible` and `*.up.sql`/`*.down.sql` files are
-rejected with a diagnostic that names the replacement.
+draft fields `parents` and `reversible` (`M011`) and `*.up.sql`/`*.down.sql` files
+(`M021`) are rejected with a diagnostic that names the replacement.
 
 ## Ledger
 
@@ -59,8 +59,9 @@ rejected with a diagnostic that names the replacement.
 
 The last entry is the head. Validation requires every revision directory to appear
 exactly once in the ledger and every ledger entry to name an existing directory.
-Duplicate, missing, and unlisted IDs are diagnostics that label the ledger entry and
-the manifest.
+A missing ledger (`M035`), an invalid one (`M036`), duplicate entries (`M037`),
+entries without a directory (`M038`), and directories missing from the ledger
+(`M039`) are diagnostics that label the ledger entry and the manifest.
 
 A new revision is appended to the end of the list. Two branches that each add a
 revision edit the same lines, so git reports a merge conflict. The author of the
@@ -86,16 +87,24 @@ replay of the whole ledger, printed as canonical DDL:
 
 - A header comment names the format version, the backend, and the head revision ID.
   It states that the file is generated.
-- Objects are printed in a deterministic order: schemas, types, tables with columns
-  and constraints, indexes, views, then other supported objects. Each group is
-  sorted by qualified name.
+- Objects are printed in a deterministic order: enum types, then domains, then
+  tables, then indexes, each sorted by qualified name, then views in creation
+  order, since a view may select from an earlier one.
 - Formatting is canonical, so a schema change appears as a minimal text diff.
+  Identifiers are quoted only when they need it.
+- A table prints its column types, nullability, primary key (inline, or a
+  table-level `PRIMARY KEY (...)` when composite), and uniqueness. A view prints its
+  `CREATE VIEW` statement as written in its migration.
+- The snapshot contains exactly what the catalog models. Foreign keys, defaults,
+  CHECK constraints, type modifiers such as `varchar(255)`, composite UNIQUE
+  constraints, and schemas are not yet modelled and are absent; extending the
+  catalog to them is tracked work.
 - Objects known only through opaque catalog directives appear as marked comments,
   not DDL. A snapshot that contains such markers is not executable.
 
 Migrations remain the source of truth; the snapshot is a verified projection. Code
-generation and `zig build sqlz -- check` fail with a stable `M` diagnostic when a
-snapshot differs from replay. The diagnostic's help text names
+generation and `zig build sqlz -- check` fail with `M040` when a snapshot is
+missing or differs from replay, pointing at the first differing line. The diagnostic's help text names
 `zig build sqlz -- schema write`, which regenerates the snapshots. The build never
 writes into the source tree.
 
