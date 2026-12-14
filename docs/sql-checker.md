@@ -20,7 +20,6 @@ The build helper supplies a machine-readable invocation derived from a registere
 - one or more Zig roots containing `sqlz.Query` declarations;
 - codec IDs from configuration and their build-bound Zig declarations;
 - the backends to analyze;
-- the required migration head, defaulting to the graph's sole head;
 - cache and generated-output paths owned by Zig's build graph.
 
 Inputs are canonicalized and deduplicated. A path outside the package root is
@@ -135,16 +134,15 @@ views. They cannot redefine migration-owned objects. See
 
 ## Migration replay
 
-The checker loads the revision graph according to [migrations.md](migrations.md),
-validates it, and selects the requested head. Without an explicit head, exactly
-one graph head must exist. It topologically orders the ancestors with revision
-ID as the deterministic tie breaker for independent nodes.
+The checker loads the revision ledger according to [migrations.md](migrations.md)
+and validates it. It replays every revision in ledger order; the last ledger
+entry is the head that queries are checked against.
 
-For each analyzed backend it applies the effective upgrade stream:
+For each analyzed backend it applies each revision's effective SQL:
 
-1. parse common upgrade SQL;
+1. parse `common.sql`;
 2. apply common catalog operations;
-3. parse that backend's upgrade SQL;
+3. parse that backend's `<backend>.sql`;
 4. apply backend catalog operations.
 
 Each revision is atomic in the in-memory catalog. A semantic DDL error rolls
@@ -156,9 +154,18 @@ defaults, generated expressions, keys, foreign keys, indexes, enum values,
 domains, and known function/operator signatures. Every fact records its source
 span and revision ID.
 
-Downgrade SQL is parsed and type checked but does not produce the query-checking
-catalog. In tests, applying all upgrades and then all reversible downgrades must
-return to an empty user catalog.
+## Schema snapshots
+
+After replay the checker prints each backend's catalog as canonical DDL in the
+format defined in [migrations.md](migrations.md#schema-snapshots) and compares it
+byte for byte with `migrations/schema.<backend>.sql`. A missing or stale snapshot
+is an `M` diagnostic whose help names `zig build sqlz -- schema write`. The check
+never writes the snapshot.
+
+The printer must round-trip: replaying a snapshot without opaque markers into an
+empty catalog yields a catalog equivalent to ledger replay. Objects known only
+through opaque directives are printed as marked comments, which makes that snapshot
+non-executable.
 
 ## Query discovery
 
@@ -280,7 +287,7 @@ queries/get_user.sql:6:8: error[Q021]: column `nickname` does not exist
 6 | SELECT nickname FROM users WHERE id = :id;
   |        ^^^^^^^^ unknown column
   |
-migrations/a1b2c3d4e5f6_create_users/common.up.sql:4:3: note: `users` is declared here
+migrations/a1b2c3d4e5f6_create_users/common.sql:4:3: note: `users` is declared here
   |
 4 |   display_name TEXT NOT NULL
   |   ------------ available column
@@ -290,7 +297,7 @@ migrations/a1b2c3d4e5f6_create_users/common.up.sql:4:3: note: `users` is declare
 Rules:
 
 - Error codes are stable within the 0.x series and grouped by source (`S`),
-  migration graph (`M`), catalog (`C`), query (`Q`), codec (`T`), and generator
+  migration ledger (`M`), catalog (`C`), query (`Q`), codec (`T`), and generator
   (`G`).
 - Primary messages describe the failed contract, not parser internals.
 - Secondary labels point to conflicting parameter uses, result declarations, or
@@ -352,8 +359,8 @@ caching without changing public behavior.
 - Golden diagnostic tests assert messages, labels, paths, and source excerpts.
 - Generator tests compare bytes across repeated runs and compile the output.
 - Fuzz tests feed arbitrary bytes to lexers, parsers, directive readers, and
-  graph manifests; no input may cause undefined behavior or an uncontrolled
-  panic.
+  migration manifests and ledgers; no input may cause undefined behavior or an
+  uncontrolled panic.
 
 The parser algorithm, ownership, recovery, version gates, limits, and engine
 differential suite are normative in [parser.md](parser.md). Type inference and

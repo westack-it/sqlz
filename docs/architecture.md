@@ -6,7 +6,7 @@ sqlz consists of a backend-neutral host toolchain, generated query and migration
 modules, a small runtime core, and optional backend adapters.
 
 ```text
-migration files ──> revision graph ──> dialect DDL parser ──> catalog
+migration files ──> revision ledger ──> dialect DDL parser ──> catalog
                                                                │
 .sql queries ─────> source discovery ─┐                        │
                                      ├─> SQL parser ─> semantic checker
@@ -53,10 +53,11 @@ The parser must not import either database driver. Unsupported syntax produces a
 normal diagnostic rather than an `unreachable`, assertion failure, or inferred
 meaning.
 
-### Migration graph and catalog
+### Migration ledger and catalog
 
-The migration package loads revision manifests, validates their DAG, selects an
-execution path, and exposes each backend's ordered SQL stream. The catalog
+The migration package loads revision manifests and the `migrations/history.ziggy`
+ledger, validates that they match, and exposes each backend's SQL stream in ledger
+order. The catalog
 replayer parses the upgrade stream into an in-memory schema. Catalog changes are
 applied by semantic DDL operations, not by running SQLite or PostgreSQL.
 
@@ -64,21 +65,18 @@ Catalog objects retain their originating revision and source span. A query error
 can therefore point both to the query reference and to the migration that
 declared or last changed the referenced object.
 
-Query checking requires one effective graph head. A repository may contain
-branches, but it must add a merge revision before the checker can choose a
-single schema. Migration commands continue to understand multiple database
-heads so they can repair or merge deployed histories.
+Query checking targets the ledger head, its last entry. The ledger is a total
+order, so there are no branches, merges, or multiple heads to resolve.
 
-Checkpoint revisions add alternate roots for empty-database bootstrap. They do
-not change the logical historical DAG used by existing databases or query-head
-selection. The planner receives destination state and target revision, chooses a
-historical or checkpoint bootstrap path, and emits one logical applied boundary.
-The catalog layer validates checkpoint equivalence offline for every targeted
-backend before either path can enter a runtime bundle.
-After finalization, compacted-history registry entries supply virtual graph identity
-and the validated checkpoint supplies the catalog snapshot at the logical boundary;
-live descendants replay normally from there. Thus source pruning does not change
-the query-checking head or require a live database.
+The catalog layer also prints each backend's replayed catalog as canonical DDL and
+compares it with the committed snapshot `migrations/schema.<backend>.sql`. A stale
+snapshot is an `M` diagnostic; `zig build sqlz -- schema write` regenerates it, and
+the build never writes into the source tree.
+
+0.2 baselines add an empty-database bootstrap path at a ledger position. The
+catalog layer verifies offline that a baseline replays to the same catalog as the
+ledger prefix it covers. Existing databases and query checking always follow the
+ledger.
 
 ### Query analyzer and generator
 
@@ -121,9 +119,9 @@ adds a path, open flags, and typed connection settings.
    through `sqlz_build`; configuration names the migration, `.sql`, Zig-query,
    and supplement roots.
 2. The host tool hashes its version, configuration, and registered inputs.
-3. It loads and validates the shared migration graph.
-4. For every selected backend, it resolves the single head and replays upgrade
-   SQL into a catalog.
+3. It loads and validates the shared migration ledger.
+4. For every selected backend, it replays revision SQL in ledger order into a
+   catalog and compares the result with the committed schema snapshot.
 5. It discovers named SQL files and static `sqlz.Query` declarations. Zig
    discovery uses Zig's AST and accepts literal strings only; it does not
    evaluate arbitrary Zig expressions.
@@ -193,8 +191,7 @@ cache key includes:
 
 - sqlz checker and generator version;
 - complete bytes and relative paths of migration and query inputs;
-- migration target head and backend set;
-- checkpoint/replacement metadata and the selected bootstrap policy;
+- migration ledger, schema snapshots, and backend set;
 - codec registry and query configuration;
 - generated API format version.
 

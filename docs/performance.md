@@ -6,11 +6,11 @@ stabilization, not guessed during initial design.
 ## Benchmarks
 
 The suite measures cold and warm checking for small, medium, and large projects;
-lexer/parser throughput; migration replay over linear and branching graphs;
-generated-code size and Zig compile time; single-row and streaming decode overhead;
-pool acquire/release; and migration planning/state writes. Inputs, engine images,
-hardware class, release build mode, repetitions, and statistical summaries are
-versioned with the suite.
+lexer/parser throughput; migration replay over long ledgers and snapshot
+printing; generated-code size and Zig compile time; single-row and streaming
+decode overhead; pool acquire/release; and migration planning/state writes.
+Inputs, engine images, hardware class, release build mode, repetitions, and
+statistical summaries are versioned with the suite.
 
 Baselines compare sqlz wrappers with direct zqlite/pg.zig operations where a fair
 equivalent exists. Peak resident memory and allocation counts accompany elapsed

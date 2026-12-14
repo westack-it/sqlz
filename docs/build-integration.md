@@ -154,9 +154,11 @@ the project directory at configure time; each visited directory is declared with
 configuration. Output paths are content-addressed from tool version, all input bytes,
 profiles, semantic configuration, and codec IDs. Absolute checkout paths and
 credentials never enter keys or generated files.
-The migration root's `history.ziggy` compacted-history registry is always an input
-when present; adding, editing, or removing it invalidates checker and runtime
-migration metadata.
+The migration root's `history.ziggy` ledger and `schema.<backend>.sql` snapshots
+are always inputs. Editing the ledger invalidates checker and runtime migration
+metadata. Code generation compares each snapshot with ledger replay and fails with
+an `M` diagnostic when it is missing or stale. The build never rewrites a snapshot;
+`zig build sqlz -- schema write` does.
 
 ## Generated modules
 
@@ -164,10 +166,9 @@ The query module mirrors required SQL-root aliases and subdirectories. The
 migration module embeds validated manifests and SQL for enabled runtime backends.
 Generation is deterministic, uses atomic cache writes, and never edits source
 directories. Backend-specific imports appear only when that backend is selected.
-Checkpoint manifests, replacement-set digests, historical boundary identities,
-and finalized tombstones are included in migration bundle/cache metadata. A
-runtime bundle contains both paths during coexistence and applies the same
-destination-state selection rules as the host CLI.
+The bundle embeds revisions in ledger order. Schema snapshots are not embedded. In
+0.2, a baseline and the ledger's pruned tombstones are also bundle and cache
+metadata, and the runtime bundle applies the same bootstrap rules as the host CLI.
 
 ## Acceptance tests
 

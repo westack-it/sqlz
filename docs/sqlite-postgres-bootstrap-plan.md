@@ -64,7 +64,7 @@ bootstrap operation, not an incremental synchronization tool.
 
 The wipe option is intentionally narrower than "make this database empty."
 
-1. Complete all source loading, migration graph validation, catalog comparison,
+1. Complete all source loading, migration ledger validation, catalog comparison,
    live SQLite schema validation, destination capability checks, and transfer
    planning before destructive mutation.
 2. Resolve the exact PostgreSQL schemas and objects owned by the registered
@@ -85,7 +85,7 @@ The wipe option is intentionally narrower than "make this database empty."
    transaction. If any required migration is `transaction = never`, preflight
    must expose the reduced atomicity before confirmation and journal every
    committed boundary. Recovery behavior must be implemented and tested before
-   such graphs are supported; until then, bootstrap rejects them.
+   such ledgers are supported; until then, bootstrap rejects them.
 8. A failure after a nontransactional destructive boundary must leave an
    explicit failed journal record and actionable recovery instructions. It must
    never be reported as a clean empty destination.
@@ -128,7 +128,7 @@ Behavior:
 
 ```text
 load registered project
--> discover and validate migration graph
+-> discover and validate migration ledger
 -> derive SQLite and PostgreSQL catalogs
 -> open SQLite read-only
 -> validate live SQLite schema
@@ -183,7 +183,7 @@ the shared stateful migration runner remains blocked by
 - Implement the unified host CLI and registered-project routing.
 - Implement the pure migration planner, PostgreSQL state schema, canonical
   checksums, advisory locking, journal, and PostgreSQL migration runner.
-- Add confirmation plumbing shared by downgrade, state repair, journal prune,
+- Add confirmation plumbing shared by stamp, state repair, journal prune,
   and bootstrap wipe.
 - Add a destination inspection API that classifies an empty baseline, a managed
   sqlz project, unrelated schemas, and ambiguous/shared ownership.
@@ -198,7 +198,7 @@ Status: initial implementation complete; metadata and coverage hardening remain.
 - Add `src/bootstrap.zig` with backend-neutral `TransferPlan`, `TablePlan`, and
   `ColumnPlan` types.
 - Derive source and destination catalogs from the same registered migration
-  graph used by checking.
+  ledger used by checking.
 - Include only compatible physical tables and writable destination columns.
 - Exclude views, `sqlite_%` objects, and sqlz state objects.
 - Require deterministic direct table/column mappings in the initial release.
@@ -333,7 +333,7 @@ conversion and test matrix.
 - Disabling triggers or requiring superuser privileges.
 - Resumable/per-table commits and partial retry.
 - PostgreSQL COPY protocol and other bulk-load optimizations.
-- Nontransactional migration graphs until destructive recovery semantics are
+- Nontransactional migration ledgers until destructive recovery semantics are
   implemented and tested.
 - Automatic conversion of types outside the initial type policy.
 

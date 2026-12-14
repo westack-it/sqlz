@@ -45,12 +45,10 @@ possible so they can fail before integration infrastructure is involved.
   every test run and explore further under Zig's fuzzer (`zig build test
   --fuzz`) on platforms that support it;
 - catalog signature, coercion, nullability, overload, and codec-resolution tests;
-- migration DAG planning, replay, merge convergence, checksum, identity, lock,
-  journal, interruption, and state-upgrade tests;
-- checkpoint tests for exact replacement closures, per-backend catalog
-  equivalence, fresh bootstrap selection, historical-path coexistence, partial
-  deployments, adoption, ambiguous candidates, finalized tombstones, source
-  pruning, and downgrade-boundary refusal;
+- migration ledger planning, replay, strict-prefix state, checksum, identity,
+  lock, journal, interruption, and state-upgrade tests;
+- schema snapshot tests for deterministic printing, stale-snapshot diagnostics,
+  opaque markers, and snapshot-replay catalog equivalence on both backends;
 - generated-binding snapshots plus compile-pass and compile-fail fixtures on Zig
   0.17.0;
 - runtime integration tests for borrowed/owned lifetimes, owned-row scopes,
@@ -81,8 +79,9 @@ stable error-code/exit classification, and subprocess/build-step assertions that
 JSON failures write only stdout while human invocation failures write only stderr.
 Project fixtures also assert deterministic multi-file accumulation, configured
 diagnostic truncation, and the stable suppression record.
-Migration fixtures cover semantic manifest fields, Ziggy parse locations, missing
-parents, duplicate IDs, cycles, and multiple heads with deterministic multi-file
+Migration fixtures cover semantic manifest fields, Ziggy parse locations, rejected
+draft fields (`parents`, `reversible`, `*.up.sql`, `*.down.sql`), duplicate IDs,
+and duplicate, missing, or unlisted ledger entries with deterministic multi-file
 labels; CLI fixtures verify JSON-only output and exit 1 before catalog replay.
 
 ## Engine matrix
@@ -103,15 +102,7 @@ PostgreSQL integration suite requires a disposable target: every test creates a
 random schema, sets its connection-local `search_path`, and removes that schema with
 `CASCADE`. SQLite integration tests use an in-process or temporary database.
 
-Checkpoint tests use both schema-only and DML-bearing histories. They prove only
-empty-database schema equivalence and verify that the tool never claims historical
-data equivalence. Failure-injection coverage includes transactional and
-nontransactional checkpoint bootstrap, adoption drift, interrupted finalization,
-and recovery from a journaled partial bootstrap.
-Finalization tests remove the original revision directories, retain
-`history.ziggy`, and cover databases below, exactly at, and beyond the boundary.
-They verify that at/beyond states continue, below-boundary states produce a
-pruned-history-unavailable diagnostic, and reused finalized IDs are rejected.
-Repeated-compaction fixtures verify composed equivalence from a finalized
-checkpoint snapshot through a live suffix, and reject nested checkpoints while an
-earlier coexistence transition remains open.
+Baseline tests (0.2) use schema-only and DML-bearing histories. They prove only
+empty-database schema equivalence and never claim data equivalence. They cover
+fresh bootstrap, databases below, at, and beyond the boundary after pruning,
+pruned-history-unavailable diagnostics, and reuse of tombstoned IDs.
