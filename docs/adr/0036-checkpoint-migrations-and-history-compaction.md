@@ -1,6 +1,6 @@
 # ADR 0036: Checkpoint migrations and history compaction
 
-- Status: Proposed
+- Status: Superseded by [ADR 0044](0044-forward-only-linear-migrations-and-schema-snapshots.md)
 - Date: 2026-09-18
 
 ## Context

@@ -1,256 +1,191 @@
 # Migrations
 
-sqlz uses an Alembic-like directed acyclic graph shared by SQLite and PostgreSQL.
-A revision has an opaque ID, zero or more parents, and optional backend-specific
-SQL. Parent edges—not timestamps or filenames—define order. Autogeneration/schema
-diffing is outside 0.1.
+sqlz migrations are forward-only and totally ordered. SQLite and PostgreSQL share one
+ordered history. A revision has an opaque ID and optional backend-specific SQL. The
+ledger `migrations/history.ziggy` defines the order; parents, timestamps, and
+directory names do not. sqlz has no downgrades. A committed, generated schema
+snapshot per backend makes the database layout at any commit readable from git
+alone. Schema diffing and autogeneration are outside 0.1. See
+[ADR 0044](adr/0044-forward-only-linear-migrations-and-schema-snapshots.md).
 
 ## Files
 
 ```text
 migrations/
+  history.ziggy
+  schema.sqlite.sql
+  schema.postgres.sql
   a1b2c3d4e5f6_create_users/
     revision.ziggy
-    common.up.sql
-    common.down.sql
-    sqlite.up.sql
-    sqlite.down.sql
-    postgres.up.sql
-    postgres.down.sql
+    common.sql
+    sqlite.sql
+    postgres.sql
 ```
 
 IDs are 12 random lowercase hexadecimal characters. The directory prefix must
 match the manifest. A format-1 manifest is:
 
 ```ziggy
-{
-  format_version: 1,
-  revision: "a1b2c3d4e5f6",
-  parents: [],
-  description: "create users",
-  created_utc: "2026-09-03T12:00:00Z",
-  backends: [sqlite, postgres],
-  reversible: true,
-  transaction: { sqlite: always, postgres: always },
-}
-```
-
-Unknown fields are errors. Parents are full unique IDs. `created_utc` is
-informational. Backend entries are unique and canonical. Every targeted backend
-needs non-empty effective upgrade SQL and, when reversible, downgrade SQL.
-`transaction` has one policy per targeted backend: `always` or `never`; SQLite
-supports only `always` in 0.1. PostgreSQL `never` permits reviewed operations such
-as `CREATE INDEX CONCURRENTLY` while leaving boundary control to the runner. Merge
-revisions have two or more parents and may be SQL-free; other accidental empty
-revisions are rejected.
-
-## Effective SQL
-
-Upgrade runs `common.up.sql` then `<backend>.up.sql`; downgrade reverses that
-layering. Common files apply only to listed backends. Files may interleave DDL and
-DML. They must not contain transaction-control statements because the runner owns
-transaction boundaries. Query annotations and named parameters are invalid in
-migration SQL. Unsupported schema operations require a reviewed opaque catalog
-directive and reduce the associated proof as documented by the checker.
-
-## Graph and schema convergence
-
-Validation covers manifests, IDs, parent existence, cycles, roots/heads, backend
-coverage, downgrade completeness, and deterministic topological ordering. A node
-is eligible only after all parents are applied. Independent eligible nodes are
-ordered by ID solely for deterministic plans.
-
-At a merge, the checker replays every parent path and requires equivalent resulting
-schema catalogs for each backend. It cannot prove that DML effects converge; this
-is explicitly the migration author's responsibility. Query checking targets the
-sole graph head in 0.1. Multiple heads require a merge (or an explicit
-investigative head outside release checking). Rolling-deployment checking against
-several revisions is deferred.
-
-## Checkpoints and history compaction
-
-A checkpoint is an alternate root used only to create an empty database at the
-schema state of an existing historical revision. It is distinct from a merge:
-a merge joins multiple heads while retaining their ancestors; a checkpoint
-replaces replay of a closed ancestor set for fresh databases.
-
-Checkpoint metadata is introduced by a migration manifest format newer than
-format 1. The tagged declaration contains:
-
-- `through`: the historical revision whose resulting schema the checkpoint
-  represents;
-- `replaces`: the exact canonical ancestor closure through that revision,
-  including `through` itself;
-- `scope`: `empty_database` in the initial implementation.
-
-The planned format-2 shape is:
-
-```ziggy
-.format_version = 2,
-.revision = "ffffffffffff",
-.parents = [],
-.description = "checkpoint through 9abc1234def0",
-.created_utc = "2026-09-18T12:00:00Z",
+.format_version = 1,
+.revision = "a1b2c3d4e5f6",
+.description = "create users",
+.created_utc = "2026-09-03T12:00:00Z",
 .backends = [.sqlite, .postgres],
-.reversible = false,
 .transaction = .{ .sqlite = .always, .postgres = .always },
-.kind = .{ .checkpoint = .{
-  .through = "9abc1234def0",
-  .replaces = [
-    "aaaaaaaaaaaa",
-    "bbbbbbbbbbbb",
-    "9abc1234def0",
-  ],
-  .scope = .empty_database,
-} },
 ```
 
-Ordinary format-2 manifests use `.kind = .revision`; format-1 manifests are
-interpreted identically to `.kind = .revision`. A checkpoint ID shares the global
-revision-ID namespace and cannot collide with an ordinary revision, another
-checkpoint, or a finalized historical ID.
+Unknown fields are errors. `created_utc` is informational and never affects order.
+Backend entries are unique and canonical. Every targeted backend needs non-empty
+effective SQL. `transaction` has one policy per targeted backend: `always` or
+`never`. SQLite supports only `always` in 0.1. PostgreSQL `never` permits reviewed
+operations such as `CREATE INDEX CONCURRENTLY` and leaves boundary control to the
+runner. Empty revisions are rejected.
 
-A checkpoint has no parents, is irreversible in the initial implementation, and
-uses the same common/backend SQL files and transaction policies as ordinary
-revisions. Its effective upgrade SQL must be non-empty for every targeted backend.
-The replacement set must exist, be closed under parents, have exactly `through`
-as its sole head, target every backend named by the checkpoint, and contain no
-revision outside the ancestor closure of `through`.
-Backend coverage may be a subset of the historical boundary for bootstrap, but
-source finalization requires every backend targeted by each removed revision to be
-covered at the same `through` boundary. A shared/common revision cannot be pruned
-while any of its target backends still relies on historical replay.
+No sqlz release has shipped. Format 1 therefore means this shape. The earlier
+draft fields `parents` and `reversible` and `*.up.sql`/`*.down.sql` files are
+rejected with a diagnostic that names the replacement.
 
-Checkpoint nodes are excluded from ordinary DAG root/head counting, branch merge
-validation, and query-head selection. They form a separate bootstrap index keyed
-by logical `through` revision. Descendant revisions continue to reference the
-ordinary historical graph; planners project a selected checkpoint to the logical
-applied closure through `through`.
+## Ledger
 
-For each targeted backend, validation replays the original ancestor closure and
-the checkpoint independently and requires equivalent catalog snapshots. Object
-identity, type identity, constraints, indexes, views, and other checked catalog
-facts participate in equivalence. DML effects do not; authors are responsible for
-the suitability of checkpoint SQL for an empty database. Opaque catalog directives
-reduce or prevent the equivalence proof and must be reported explicitly.
-
-Checkpoint SQL may include deterministic seed/reference DML required by a fresh
-database. Such DML is checksummed and executed, but catalog equivalence cannot
-prove its data result. Review output lists DML-bearing checkpoint files and final
-verification requires an explicit author acknowledgement. Environment-specific,
-row-copying, or live-data transformation SQL is invalid for `empty_database`
-checkpoints.
-
-The planner selects a checkpoint only when the destination has no applied sqlz
-migration history and destination inspection confirms the allowed empty baseline.
-The sqlz internal state schema/tables may already exist, but the applied set,
-checkpoint/adoption records, and incomplete command set must be empty. Configured
-application namespaces must contain no user objects; backend/system objects and
-sqlz's internal objects are ignored. It chooses
-the eligible checkpoint whose `through` revision is the unique maximal ancestor
-of the requested target. Two candidates with the same `through`, or incomparable
-maximal candidates, are ambiguous and rejected rather than ordered by timestamp or
-ID. It then continues with descendants after
-`through`; the checkpoint revision itself is bootstrap evidence, not a replacement
-public head. A database with any applied historical revision never jumps to a
-checkpoint and continues along the original graph.
-
-Adoption at or beyond `through` requires the database's applied closure to contain
-every revision in `replaces` with matching parents and checksums. Merely having a
-descendant ID is insufficient when state is inconsistent. A checkpoint-bootstrapped
-database may downgrade descendants back to the logical `through` boundary but not
-below it.
-
-Checkpoint and historical sources coexist until explicit finalization. New
-revisions must not depend on the checkpoint ID or on revisions strictly inside a
-finalized replacement set; they continue from `through` or its descendants. A
-checkpoint may not replace another checkpoint until the earlier transition has
-been finalized. Downgrade across a checkpoint boundary is unsupported in the
-initial implementation.
-
-Finalization is a destructive source-history operation, not a database migration.
-It verifies replacement metadata and current project state, emits the exact files
-eligible for removal, requires confirmation, and records a durable tombstone in
-`migrations/history.ziggy`. Databases record bootstrap/adoption evidence when they
-are individually migrated or adopted; finalization cannot mutate unknown remote
-deployments. The versioned history registry
-stores pruned revision IDs, canonical parent sets, checksums, replacement
-checkpoint IDs, and logical boundaries, but never executable SQL. It cannot prove
-that every deployment in the world has crossed the boundary; that remains an
-operator assertion. Source deletion occurs as a separate version-control change
-and must not silently rewrite an existing manifest or checksum.
-
-The planned registry shape is a versioned list sorted by revision ID:
+`migrations/history.ziggy` lists every revision in application order:
 
 ```ziggy
 .format_version = 1,
-.entries = [.{
-  .revision = "aaaaaaaaaaaa",
-  .parents = [],
-  .manifest_checksum = "...",
-  .content_checksum = "...",
-  .checkpoint = "ffffffffffff",
-  .through = "9abc1234def0",
-}],
+.revisions = [
+  "a1b2c3d4e5f6",
+  "b7c8d9e0f1a2",
+],
 ```
 
-The registry itself has a canonical checksum included in semantic configuration,
-runtime bundles, and database checkpoint state.
+The last entry is the head. Validation requires every revision directory to appear
+exactly once in the ledger and every ledger entry to name an existing directory.
+Duplicate, missing, and unlisted IDs are diagnostics that label the ledger entry and
+the manifest.
 
-After finalization, a database at or beyond `through` remains recognizable and can
-continue with later descendants. A database below `through` cannot be upgraded
-because its required SQL has intentionally been pruned; planning fails with a
-specific error that names the unavailable revisions and checkpoint. Operators must
-run an older source release containing those migrations or perform an explicit
-repair. Revision IDs listed in the history registry remain permanently reserved.
+A new revision is appended to the end of the list. Two branches that each add a
+revision edit the same lines, so git reports a merge conflict. The author of the
+later branch resolves it by putting their entry last and regenerating the
+snapshots. Their revision directory does not need to be renamed. A revision is
+immutable after it is merged into the default branch; applied-state checksums
+enforce this for every database it reached.
 
-For offline checking after pruning, history-registry entries are virtual graph
-nodes carrying identity but no SQL. The validated checkpoint catalog is the schema
-snapshot at `through`; the checker applies live descendants from that snapshot and
-still targets the ordinary logical head. If the checkpoint source needed for that
-snapshot is missing or fails verification, checking fails closed.
+## Effective SQL
 
-Repeated compaction is supported only after the previous checkpoint is finalized.
-A later checkpoint's `replaces` list names the complete logical ancestor closure,
-including pruned ordinary IDs from `history.ziggy` and live ordinary IDs through
-the new boundary. The verifier composes the prior checkpoint snapshot with the live
-suffix. It never treats a checkpoint ID as an ancestor or permits nested coexistence
-transitions.
+A revision runs `common.sql` and then `<backend>.sql`. Common files apply only to
+listed backends. Files may interleave DDL and DML. They must not contain
+transaction-control statements because the runner owns transaction boundaries.
+Query annotations and named parameters are invalid in migration SQL. Unsupported
+schema operations require a reviewed opaque catalog directive and reduce the
+associated proof as documented by the checker.
+
+## Schema snapshots
+
+Each backend in the project's checking profiles has a committed snapshot,
+`migrations/schema.<backend>.sql`. Its content is the catalog produced by offline
+replay of the whole ledger, printed as canonical DDL:
+
+- A header comment names the format version, the backend, and the head revision ID.
+  It states that the file is generated.
+- Objects are printed in a deterministic order: schemas, types, tables with columns
+  and constraints, indexes, views, then other supported objects. Each group is
+  sorted by qualified name.
+- Formatting is canonical, so a schema change appears as a minimal text diff.
+- Objects known only through opaque catalog directives appear as marked comments,
+  not DDL. A snapshot that contains such markers is not executable.
+
+Migrations remain the source of truth; the snapshot is a verified projection. Code
+generation and `zig build sqlz -- check` fail with a stable `M` diagnostic when a
+snapshot differs from replay. The diagnostic's help text names
+`zig build sqlz -- schema write`, which regenerates the snapshots. The build never
+writes into the source tree.
+
+Executing a snapshot without opaque markers against an empty database must produce
+a catalog equivalent to replay. Tests enforce this for both backends. The snapshot
+contains schema only; DML effects of migrations are not represented.
+
+The database layout at any commit is
+`git show <commit>:migrations/schema.<backend>.sql`. Its history is
+`git log -p migrations/schema.<backend>.sql`. Pull requests show every schema change
+as a snapshot diff next to the migration SQL that caused it.
+
+## Query checking
+
+Query checking targets the ledger head. Checking against an earlier ledger position,
+for rolling deployments, is deferred.
 
 ## Planning and execution
 
-Targets are `base`, a full or unambiguous ID prefix, `head`, `heads`, and linear
-`+N`/`-N` forms. The planner computes ancestor closures, validates the complete
-plan before mutation, upgrades topologically, and downgrades in reverse order. It
-never removes a revision while retaining a child or crosses an irreversible
-revision.
+Targets are `head`, a full or unambiguous ID prefix, and `+N`. A database is at
+ledger position *k* when its applied revisions are exactly the first *k* ledger
+entries, in order, with matching checksums. The plan is the ledger slice from *k*
+to the target. Every plan is validated in full before any mutation. There are no
+downgrade plans.
 
 The runner acquires a project-scoped backend lock with a configurable 30-second
 default timeout and never falls back to unlocked execution. PostgreSQL uses an
-advisory lock and wraps `always` revisions in a transaction; SQLite uses an
+advisory lock and wraps `always` revisions in a transaction. SQLite uses an
 immediate write transaction and busy timeout. A `never` revision is journaled
 statement by statement. Backend operations that cannot satisfy the declared
 policy are rejected during preflight.
 
+A failed `always` revision rolls back and leaves the database at the previous
+position. Because the failed revision was never recorded as applied, its author may
+fix it and run the upgrade again. A revision that was applied and is wrong is
+corrected by a new forward revision, or by restoring a backup.
+
 ## State, repair, and runtime use
 
-Project UUID, semantic fingerprint, checksums, applied nodes, and command/step
+Project UUID, semantic fingerprint, checksums, applied revisions, and command/step
 journal semantics are normative in [migration-state.md](migration-state.md).
-Mismatched identity, edited applied files, unknown revisions, or invalid ancestry
-fail closed. Repair, rebind, downgrade, and prune are explicit confirmed actions.
+Mismatched identity, edited applied files, unknown revisions, and an applied set
+that is not a ledger prefix fail closed. Repair and rebind are explicit confirmed
+actions. `state stamp TARGET` records the ledger slice from the current position
+through TARGET as applied without executing SQL. It keeps the prefix invariant: it
+never stamps a non-contiguous set, and it refuses a TARGET at or before the current
+position.
+
+A developer database that applied a branch revision which later moved during a
+rebase is no longer a ledger prefix. sqlz reports the first diverging position, and
+the developer resets that database.
 
 The host command is `zig build sqlz -- ...`, documented in [cli.md](cli.md). The
-runtime migration module embeds the same validated graph and exposes plan, status,
-upgrade, and downgrade operations over a sqlz connection. It uses identical locks,
-state upgrades, checksums, journaling, and structured Results; it does not shell out
-or read source files at runtime.
+runtime migration module embeds the same validated ledger and exposes plan, status,
+and upgrade operations over a sqlz connection. It uses identical locks, state
+upgrades, checksums, journaling, and structured Results. It does not shell out or
+read source files at runtime.
+
+## Baselines and history compaction (0.2)
+
+Long histories can be compacted with a baseline. This is deferred to 0.2 and
+replaces the checkpoint design of ADR 0036.
+
+- A baseline revision states the ledger position it covers, `through`. Its SQL
+  creates the schema at that position, normally generated from the snapshot at
+  `through`. It may also contain reviewed seed DML.
+- Verification replays the ledger through `through` and the baseline separately for
+  each backend and requires equivalent catalogs. Equality with the committed
+  snapshot at `through` is the same proof in text form. DML equivalence is not
+  provable; review output lists DML-bearing baseline files.
+- An empty database runs the baseline and continues after `through`. State records
+  baseline evidence, not fabricated applied rows. A database that already has
+  applied history never runs the baseline and continues along the ledger.
+- After every deployment is known to be at or beyond `through`, the revision
+  directories through `through` may be deleted in a separate commit. Their ledger
+  entries stay as tombstones with their checksums, so databases at or beyond the
+  boundary remain verifiable and the IDs stay reserved. A database below a pruned
+  boundary fails with a diagnostic that names the missing revisions. Its operators
+  run an older release that still has them.
+- Only one baseline is active at a time. A later baseline covers a later position
+  and is verified against the earlier baseline plus the live suffix.
+
+The baseline manifest and ledger tombstone formats will be specified together with
+the 0.2 implementation.
 
 ## Tests
 
-Fixtures cover linear histories, branches, merges from every parent path, no-op
-backend nodes, irreversible preflight, checksum drift, identity mismatch, lock
-contention/timeouts, interrupted journal steps, automatic state upgrades, and
-equivalent CLI/runtime planning on both engines. Checkpoint fixtures additionally
-cover catalog equivalence, fresh selection, partial historical deployments,
-adoption at/beyond the boundary, coexistence, ambiguous checkpoints, source
-finalization, and refusal to cross a checkpoint on downgrade.
+Fixtures cover linear histories, backend no-op revisions, ledger duplicates and
+missing or unlisted entries, rejected draft fields, checksum drift, non-prefix
+applied state, identity mismatch, lock contention and timeouts, interrupted journal
+steps, automatic state upgrades, and equivalent CLI and runtime planning on both
+engines. Snapshot fixtures cover stale snapshots, deterministic output, opaque
+markers, and snapshot-replay catalog equivalence on both backends.
