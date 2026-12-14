@@ -1,3 +1,4 @@
+<!-- From https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md (Apache-2.0, Copyright TigerBeetle, Inc.). -->
 # TigerStyle
 
 ## The Essence Of Style
