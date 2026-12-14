@@ -28,8 +28,9 @@ sqlz will:
 - support named SQL files and typed query declarations embedded in Zig;
 - expose typed parameters and typed, allocation-free row views, with an explicit
   conversion to owned results;
-- provide an Alembic-inspired revision graph, downgrade support, and migration
-  tooling through Zig's build system and a runtime API.
+- provide forward-only migrations in one ordered ledger, committed schema
+  snapshots that show the layout at any commit, and migration tooling through
+  Zig's build system and a runtime API.
 
 sqlz is intentionally a SQL toolkit, not an ORM. Applications retain control of
 their SQL, connections, transactions, domain models, allocation, and result
@@ -66,8 +67,9 @@ not for ordinary schema or PRAGMA work.
   [catalogs](catalogs.md) specify the checker's detailed front end and semantics.
 - [Runtime](runtime.md) and [errors and observability](errors-and-observability.md)
   specify wrappers, ownership, pools, transactions, Results, privacy, and events.
-- [Migrations](migrations.md) defines revision files, graph and execution
-  semantics, state tracking, commands, and the runtime migrator.
+- [Migrations](migrations.md) defines revision files, the ledger, schema
+  snapshots, execution semantics, state tracking, commands, and the runtime
+  migrator.
 - [Migration state](migration-state.md) defines project identity, checksums,
   applied revisions, internal upgrades, and the operation journal.
 - [Build integration](build-integration.md) defines feature flags, public modules,
@@ -103,8 +105,13 @@ not for ordinary schema or PRAGMA work.
   application type.
 - **Catalog**: the checker's in-memory description of schemas, tables, columns,
   constraints, indexes, and database types.
-- **Revision**: one migration node with an opaque ID and zero or more parents.
-- **Head**: a revision without a child in the loaded graph.
+- **Revision**: one forward-only migration directory with an opaque ID and
+  per-backend SQL.
+- **Ledger**: `migrations/history.ziggy`, the ordered list of every revision ID;
+  the only source of application order.
+- **Head**: the last revision in the ledger.
+- **Schema snapshot**: the committed, generated `migrations/schema.<backend>.sql`
+  that prints the catalog replayed from the whole ledger as canonical DDL.
 
 ## Design principles
 
@@ -114,7 +121,8 @@ not for ordinary schema or PRAGMA work.
    its input and generated output, but it never parses or validates SQL at
    comptime.
 3. Migration history is schema truth. CI and local builds produce the same
-   catalog without credentials or network services.
+   catalog without credentials or network services, and the committed snapshot
+   records that catalog at every commit.
 4. Borrowing is explicit. APIs do not conceal a driver's result lifetime or
    silently allocate strings and blobs.
 5. Portability is opt-in per query. The public conventions are shared, while the
@@ -131,13 +139,13 @@ production code exists but the relevant 0.1 acceptance gates are not complete.
 | Top-level subsystem | Status | Implemented now | Principal remaining work |
 | --- | --- | --- | --- |
 | Project configuration and source registration | Partial | strict format-1 configuration/manifests, canonical root and symlink confinement, UTF-8 validation, enforced byte/revision/query/token/nesting/diagnostic limits, generated runtime settings, and broad build-input registration | atomic invalidation guarantees |
-| Migration discovery and offline schema replay | Partial | revision discovery, DAG validation, deterministic ordering, supported DDL replay, and merge-parent convergence for SQLite/PostgreSQL catalogs | full documented DDL/profile surface, downgrade checking, opaque directives, builtins, and supplements |
+| Migration discovery and offline schema replay | Partial; needs rework for ADR 0044 | revision discovery and supported DDL replay into SQLite/PostgreSQL catalogs; the existing DAG validation, parent ordering, merge convergence, and `.up.sql`/`.down.sql` loading predate ADR 0044 | move discovery, fixtures, and the example to the ledger and `common.sql`/`<backend>.sql` format, schema snapshot printer and staleness check, full documented DDL/profile surface, opaque directives, builtins, and supplements |
 | SQL parsing, checking, and diagnostics | Partial | pinned `libpg_query`, a source manager (BOM, UTF-8, scalar columns, LF/CRLF), a dialect-aware lexer with token and nesting limits, named-parameter rewriting, named/embedded query discovery, semantic checks for the current subset, and human diagnostics with excerpts plus versioned JSON | complete SQL surface, builtin catalogs, warnings, and diagnostic hardening |
 | Generated checked-query bindings | Partial | deterministic named-query generation, embedded declaration verification, and build-cache module integration | stable generated metadata/query IDs, embedded PostgreSQL metadata, and final `Row`/`OwnedRow` contract |
 | SQLite checked-query runtime | Partial | all four cardinalities, borrowed/owned rows, transactions, native pools, typed options, and enum codecs | non-STRICT storage validation, engine version enforcement, custom codecs, and poisoned-cleanup handling |
 | PostgreSQL checked-query runtime | Partial | all four cardinalities, borrowed/owned rows, transactions, native pools, enum codecs, one-dimensional arrays, and server-version enforcement | zio socket proof, live TLS, finalized server errors, cancellation/timeouts, and dirty-connection recovery |
 | Build integration and examples | Partial | lazy core/SQLite/PostgreSQL/both/TLS builds, host/target separation, offline checking, and runnable checked examples | complete invalidation matrix, atomic outputs, semantic cache keys, cross compilation, and release hardening |
-| Stateful database migrations | Not started | no database planner, state store, journal, lock, runner, or generated runtime migration bundle; discovery/replay above is offline only | ordinary planner through SQLite/PostgreSQL runners, status/history/plan operations, and the runtime bundle; checkpoint extensions are deferred to 0.2 |
+| Stateful database migrations | Not started | no database planner, state store, journal, lock, runner, or generated runtime migration bundle; discovery/replay above is offline only | forward-only ledger planner through SQLite/PostgreSQL runners, status/history/plan operations, and the runtime bundle; baselines are deferred to 0.2 |
 | Build-integrated CLI | Partial | registered-project routing for `bootstrap postgres` only | unified command shell, read-only and migration commands, confirmation, versioned JSON, and shared output/errors |
 | SQLite-to-PostgreSQL bootstrap | Partial (experimental in 0.1; deferred to 0.2) | dedicated-schema reset, transactional private head replay, bound row transfer, sequence restoration, and one CI success path | shared migration primitives/state/journal/lock, stronger inspection and mapping, confirmation/JSON, and safety matrix |
 | Security, compatibility, CI, and release gates | Partial | core offline/service-backed gates, PostgreSQL 15-18 runtime matrix, and initial security design | traceability, full platform/engine/fuzz/recovery matrix, performance baselines, frozen formats/APIs, and release gate |
@@ -154,23 +162,26 @@ implemented or claimed for 0.1.
 Each milestone ends with its stated acceptance gate. Early milestones are not
 separate compatibility promises. The 0.1 release is the minimal production cut
 defined in [implementation-plan.md](implementation-plan.md#01-production-cut). It
-requires each milestone only within that cut; checkpoint compaction, builtin
+requires each milestone only within that cut; baseline compaction, builtin
 catalog supplements, telemetry, and the supported bootstrap are deferred to 0.2.
 
-### M1: configuration, syntax, diagnostics, and graph foundations
+### M1: configuration, syntax, diagnostics, and ledger foundations
 
 - Implement versioned Ziggy configuration/manifests, source management, lexer
-  infrastructure, diagnostic rendering, and revision graph validation.
+  infrastructure, diagnostic rendering, and migration ledger validation.
 - Implement common AST nodes and explicit dialect extension points.
 - Gate: golden tests cover multiple diagnostics, source labels, invalid UTF-8,
-  invalid graphs, branches, and merges without crashing.
+  and duplicate, missing, and unlisted ledger entries without crashing.
 
 ### M2: schema replay
 
 - Parse and apply the supported SQLite and PostgreSQL DDL subset to the catalog.
 - Track the migration source span for every catalog object and type fact.
-- Gate: representative migration histories produce stable catalog snapshots for
-  both backends, including a shared graph that uses backend-specific SQL.
+- Print each replayed catalog as the canonical committed schema snapshot and
+  fail checking when the snapshot is stale.
+- Gate: representative migration histories produce stable schema snapshots for
+  both backends, including a shared ledger that uses backend-specific SQL, and
+  each snapshot replays to an equivalent catalog.
 
 ### M3: checked queries and SQLite runtime
 
@@ -189,10 +200,10 @@ catalog supplements, telemetry, and the supported bootstrap are deferred to 0.2.
 
 ### M5: migration execution and build integration
 
-- Implement versioned migration state, operation journal, locking,
-  upgrade/downgrade/repair operations, unified host command, runtime bundles,
-  cache integration, and lazy flags. Checkpoint-based history compaction for
-  empty-database bootstrap is deferred to 0.2.
+- Implement versioned migration state, operation journal, locking, forward
+  upgrade and repair operations, unified host command, runtime bundles, cache
+  integration, and lazy flags. Baseline history compaction for empty-database
+  bootstrap is deferred to 0.2.
 - Gate: migration integration tests pass on SQLite and PostgreSQL, and the four-
   configuration build matrix proves disabled dependencies remain unused.
 
@@ -212,19 +223,23 @@ operations. sqlz differs by performing its SQL analysis in a dedicated offline
 tool over migration-derived catalogs instead of macros or a live database. See
 the [SQLx project overview](https://github.com/launchbadge/sqlx).
 
-Alembic supplies the vocabulary and operational model for opaque revisions,
-parent links, branches, merge points, heads, upgrade, downgrade, history, and
-stamp. sqlz uses static SQL files instead of executable migration programs and
-does not include autogeneration in 0.1. See Alembic's
-[tutorial](https://alembic.sqlalchemy.org/en/latest/tutorial.html) and
-[branch documentation](https://alembic.sqlalchemy.org/en/latest/branches.html).
+Alembic supplied the original vocabulary for opaque revisions, heads, upgrade,
+history, and stamp. Early sqlz drafts also adopted its parent links, branches,
+merge points, and downgrades; ADR 0044 removed them. See Alembic's
+[tutorial](https://alembic.sqlalchemy.org/en/latest/tutorial.html).
 
-Django's replacement migrations and Flyway's baseline migrations inform sqlz's
-proposed checkpoint lifecycle: old and compacted histories coexist during rollout,
-fresh databases use a cumulative bootstrap, and source pruning is a separate
-confirmed phase. sqlz differs by requiring offline catalog equivalence for every
-targeted backend and preserving immutable revision identity in a compacted-history
-registry.
+The forward-only ledger draws on Atlas, whose `atlas.sum` integrity file turns
+concurrent migrations into a git conflict, and on Prisma, which keeps linear
+checksummed migrations without generated down migrations. sqlz differs by
+committing a replay-verified schema snapshot per backend instead of a declarative
+source schema, and does not include autogeneration in 0.1. See Atlas's
+[integrity file](https://atlasgo.io/concepts/migration-directory-integrity) and
+Prisma's [down-migration guide](https://www.prisma.io/docs/orm/prisma-migrate/workflows/generating-down-migrations).
+
+Flyway's baseline migrations inform sqlz's 0.2 baselines: fresh databases use a
+cumulative bootstrap and source pruning is a separate confirmed phase. sqlz
+differs by requiring offline catalog equivalence for every targeted backend and
+keeping pruned revision IDs as ledger tombstones.
 
 Awebo's database code demonstrates a low-friction Zig interface built from
 declarative query types, typed argument structs, typed column access, prepared

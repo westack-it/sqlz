@@ -26,8 +26,9 @@ generated type-safe bindings, and revision-based migrations.
 - Offline schema reconstruction from migrations, without a development database.
 - Typed named parameters, typed borrowed rows, explicit owned-row conversion,
   and custom codecs for application types.
-- Alembic-inspired migration graphs with upgrades, downgrades, branches, merge
-  revisions, checksums, durable operation journals, and build-system tooling.
+- Forward-only migrations in one ordered ledger, with committed per-backend schema
+  snapshots that show the database layout at any commit, checksums, durable
+  operation journals, and build-system tooling.
 - One versioned `sqlz.ziggy` project configuration and a unified
   `zig build sqlz -- ...` command, including support for multiple projects.
 - Configurable SQLite 3.45–3.53 and PostgreSQL 15–18 compatibility profiles.
@@ -105,10 +106,13 @@ order, nullability, and type, so a declaration cannot drift from the query it
 sits beside.
 
 Migration discovery currently means loading revision manifests, validating and
-ordering the DAG, and replaying supported DDL into offline SQLite and PostgreSQL
-catalogs. It does not migrate a database: persistent migration state, target
-planning, locking, checksums, journals, upgrade/downgrade runners, and runtime
-migration bundles remain to be implemented.
+ordering a revision DAG, and replaying supported DDL into offline SQLite and
+PostgreSQL catalogs. That code predates
+[ADR 0044](docs/adr/0044-forward-only-linear-migrations-and-schema-snapshots.md)
+and must move to the ordered `migrations/history.ziggy` ledger and committed schema
+snapshots. It does not migrate a database: persistent migration state, target
+planning, locking, checksums, journals, upgrade runners, and runtime migration
+bundles remain to be implemented.
 
 `zig build sqlz -- bootstrap postgres` is an initial partial operational command,
 not the full CLI. It can route a registered project, replay a transactional
