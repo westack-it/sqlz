@@ -92,7 +92,9 @@ pub fn build(b: *std.Build) !void {
     // libpg_query does not ship a Zig manifest. Zig still fetches its pinned
     // source package into zig-pkg; compile those sources for the selected target
     // instead of relying on a platform-specific prebuilt archive.
-    const libpg_query_root = b.path("zig-pkg/N-V-__8AABam8AGXKt6JaO4YJhtbE2eALOH3ykvUnCh-FnLG");
+    // Resolve through the package cache, which ZIG_LOCAL_PKG_DIR may move out of the repo.
+    const libpg_query_source = b.dependency("libpg_query_source", .{});
+    const libpg_query_root = libpg_query_source.path("");
     // libpg_query is always optimized. Its grammar and tree serializer
     // recurse once per nesting level, and unoptimized frames are large enough
     // that a few hundred levels overflow an 8 MiB stack. sqlz bounds nesting
@@ -125,7 +127,7 @@ pub fn build(b: *std.Build) !void {
     }
     libpg_query_mod.addCSourceFiles(.{
         .root = libpg_query_root,
-        .files = try libpgQuerySources(b),
+        .files = try libpgQuerySources(b, libpg_query_source.builder.root.root_dir.handle),
         .flags = libpg_query_flags.items,
     });
     const libpg_query = b.addLibrary(.{
@@ -1002,12 +1004,10 @@ fn glibcLacksStrlcpy(target: std.Target) bool {
     return target.os.version_range.linux.glibc.order(.{ .major = 2, .minor = 38, .patch = 0 }) == .lt;
 }
 
-fn libpgQuerySources(b: *std.Build) ![]const []const u8 {
-    const package = "zig-pkg/N-V-__8AABam8AGXKt6JaO4YJhtbE2eALOH3ykvUnCh-FnLG";
+fn libpgQuerySources(b: *std.Build, package: std.Io.Dir) ![]const []const u8 {
     var files: std.ArrayList([]const u8) = .empty;
     for ([_][]const u8{ "src", "src/postgres" }) |subdir| {
-        const path = b.pathJoin(&.{ package, subdir });
-        var dir = try std.Io.Dir.cwd().openDir(b.graph.io, path, .{ .iterate = true });
+        var dir = try package.openDir(b.graph.io, subdir, .{ .iterate = true });
         defer dir.close(b.graph.io);
         var iterator = dir.iterate();
         while (try iterator.next(b.graph.io)) |entry| {
