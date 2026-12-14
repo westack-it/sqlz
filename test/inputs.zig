@@ -30,39 +30,34 @@ const Fixture = struct {
         self.bytes += data.len;
     }
 
-    /// Writes `count` chained revisions, each creating one table.
+    /// Writes `count` revisions, each creating one table, and their ledger.
     fn writeRevisions(self: *Fixture, count: usize) !void {
+        var ledger: std.ArrayList(u8) = .empty;
+        defer ledger.deinit(std.testing.allocator);
+        try ledger.appendSlice(std.testing.allocator, ".format_version = 1,\n.revisions = [\n");
         for (0..count) |index| {
             var directory_buffer: [64]u8 = undefined;
             const directory = try std.fmt.bufPrint(&directory_buffer, "migrations/{x:0>12}_t{d}", .{ index + 1, index });
-            var parents_buffer: [32]u8 = undefined;
-            const parents = if (index == 0)
-                "[]"
-            else
-                try std.fmt.bufPrint(&parents_buffer, "[\"{x:0>12}\"]", .{index});
             var manifest_buffer: [512]u8 = undefined;
             const manifest = try std.fmt.bufPrint(&manifest_buffer,
                 \\.format_version = 1,
                 \\.revision = "{x:0>12}",
-                \\.parents = {s},
                 \\.description = "create t{d}",
                 \\.created_utc = "2026-09-18T12:00:00Z",
                 \\.backends = [.sqlite],
-                \\.reversible = true,
                 \\.transaction = .{{ .sqlite = .always }},
-            , .{ index + 1, parents, index });
+            , .{ index + 1, index });
             var path_buffer: [128]u8 = undefined;
             try self.write(try std.fmt.bufPrint(&path_buffer, "{s}/revision.ziggy", .{directory}), manifest);
             var sql_buffer: [128]u8 = undefined;
             try self.write(
-                try std.fmt.bufPrint(&path_buffer, "{s}/common.up.sql", .{directory}),
+                try std.fmt.bufPrint(&path_buffer, "{s}/common.sql", .{directory}),
                 try std.fmt.bufPrint(&sql_buffer, "CREATE TABLE t{d} (id INTEGER PRIMARY KEY)", .{index}),
             );
-            try self.write(
-                try std.fmt.bufPrint(&path_buffer, "{s}/common.down.sql", .{directory}),
-                try std.fmt.bufPrint(&sql_buffer, "DROP TABLE t{d}", .{index}),
-            );
+            try ledger.print(std.testing.allocator, "  \"{x:0>12}\",\n", .{index + 1});
         }
+        try ledger.appendSlice(std.testing.allocator, "],\n");
+        if (count != 0) try self.write("migrations/history.ziggy", ledger.items);
     }
 
     fn writeQuery(self: *Fixture, path: []const u8, name: []const u8) !void {
@@ -530,7 +525,7 @@ test "migration SQL is held to the token and nesting limits" {
     _ = try fixture.writeConfig("[]", try limitsField(&buffer, "tokens_per_source", 9));
     try fixture.expectGenerates();
     _ = try fixture.writeConfig("[]", try limitsField(&buffer, "tokens_per_source", 8));
-    try fixture.expectDiagnosticAt("S021", "000000000001_t0/common.up.sql", 1, 40);
+    try fixture.expectDiagnosticAt("S021", "000000000001_t0/common.sql", 1, 40);
 }
 
 test "a Zig root is held to the token and nesting limits" {

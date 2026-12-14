@@ -33,29 +33,20 @@ pub fn appendCatalogDiagnostic(
         err != error.UnsupportedStatement and err != error.UnsupportedArrayDimensions)
         return false;
 
-    const revisions = try allocator.alloc(migrations.Revision, discovery.revisions.len);
-    defer allocator.free(revisions);
-    for (discovery.revisions, revisions) |revision, *node| node.* = .{
-        .id = revision.manifest.manifest().revision,
-        .parents = revision.manifest.manifest().parents,
-    };
-    var order = try migrations.validateAndOrder(allocator, revisions);
-    defer order.deinit();
     var scratch = catalog.Catalog.init(allocator);
     defer scratch.deinit();
 
-    for (order.indices) |revision_index| {
-        const revision = discovery.revisions[revision_index];
+    for (discovery.revisions) |revision| {
         const manifest = revision.manifest.manifest();
         if (!migrations.targetsBackend(manifest, backend)) continue;
         const sources = switch (backend) {
             .sqlite => [_]CatalogSqlSource{
-                .{ .path = "common.up.sql", .sql = revision.common_up },
-                .{ .path = "sqlite.up.sql", .sql = revision.sqlite_up },
+                .{ .path = "common.sql", .sql = revision.common_sql },
+                .{ .path = "sqlite.sql", .sql = revision.sqlite_sql },
             },
             .postgres => [_]CatalogSqlSource{
-                .{ .path = "common.up.sql", .sql = revision.common_up },
-                .{ .path = "postgres.up.sql", .sql = revision.postgres_up },
+                .{ .path = "common.sql", .sql = revision.common_sql },
+                .{ .path = "postgres.sql", .sql = revision.postgres_sql },
             },
         };
         for (sources, 0..) |source, source_index| {
@@ -370,8 +361,9 @@ fn catalogHelp(err: anyerror) ?[]const u8 {
     };
 }
 
+/// One revision's SQL for replay. Inputs replay in slice order, which is ledger order.
 pub const MigrationInput = struct {
-    revision: migrations.Revision,
+    id: []const u8,
     common_sql: []const u8 = "",
     sqlite_sql: []const u8 = "",
     postgres_sql: []const u8 = "",
@@ -380,7 +372,7 @@ pub const MigrationInput = struct {
     postgres_path: ?[]const u8 = null,
 };
 
-pub const Error = migrations.Error || parser.ParseError || catalog.Error || ir.Error || analysis.Error || error{
+pub const Error = std.mem.Allocator.Error || parser.ParseError || catalog.Error || ir.Error || analysis.Error || error{
     BackendNotSelected,
     UnknownCodec,
     UnknownCodecTarget,
@@ -396,7 +388,6 @@ pub const Error = migrations.Error || parser.ParseError || catalog.Error || ir.E
     UninferredDeclaredType,
     MissingDeclaredRow,
     UnexpectedDeclaredRow,
-    DivergentMerge,
 };
 
 pub const CheckedQuery = struct {
@@ -997,32 +988,9 @@ fn replayBackend(
     sqlite_dialect: SqliteDialect,
     postgres_dialect: PostgresDialect,
 ) Error!catalog.Catalog {
-    const revisions = try allocator.alloc(migrations.Revision, inputs.len);
-    defer allocator.free(revisions);
-    for (inputs, revisions) |input, *revision| revision.* = input.revision;
-
-    var order = try migrations.validateAndOrder(allocator, revisions);
-    defer order.deinit();
-
-    const snapshots = try allocator.alloc(?catalog.Catalog, inputs.len);
-    defer allocator.free(snapshots);
-    @memset(snapshots, null);
-    errdefer for (snapshots) |*snapshot| if (snapshot.*) |*schema| schema.deinit();
-
-    for (order.indices) |index| {
-        const input = inputs[index];
-        var schema = if (input.revision.parents.len == 0)
-            catalog.Catalog.init(allocator)
-        else blk: {
-            const first_parent = revisionIndex(revisions, input.revision.parents[0]).?;
-            const first = &snapshots[first_parent].?;
-            for (input.revision.parents[1..]) |parent_id| {
-                const parent = revisionIndex(revisions, parent_id).?;
-                if (!first.eql(&snapshots[parent].?)) return error.DivergentMerge;
-            }
-            break :blk try first.clone(allocator);
-        };
-        errdefer schema.deinit();
+    var schema = catalog.Catalog.init(allocator);
+    errdefer schema.deinit();
+    for (inputs) |input| {
         try applyRevisionAtomic(
             &schema,
             allocator,
@@ -1034,24 +1002,17 @@ fn replayBackend(
             backend,
             sqlite_dialect,
             postgres_dialect,
-            .{ .path = input.common_path, .revision = input.revision.id },
+            .{ .path = input.common_path, .revision = input.id },
             .{
                 .path = switch (backend) {
                     .sqlite => input.sqlite_path,
                     .postgres => input.postgres_path,
                 },
-                .revision = input.revision.id,
+                .revision = input.id,
             },
         );
-        snapshots[index] = schema;
     }
-    const result = snapshots[order.head].?;
-    snapshots[order.head] = null;
-    for (snapshots) |*snapshot| if (snapshot.*) |*schema| {
-        schema.deinit();
-        snapshot.* = null;
-    };
-    return result;
+    return schema;
 }
 
 pub fn replayDiscoveredSqlite(
@@ -1071,11 +1032,11 @@ pub fn replayDiscoveredSqliteWithDialect(
     for (discovery.revisions, inputs) |revision, *input| {
         const manifest = revision.manifest.manifest();
         input.* = .{
-            .revision = .{ .id = manifest.revision, .parents = manifest.parents },
-            .common_sql = if (migrations.targetsBackend(manifest, .sqlite)) revision.common_up else "",
-            .sqlite_sql = if (migrations.targetsBackend(manifest, .sqlite)) revision.sqlite_up else "",
-            .common_path = try std.fmt.allocPrint(allocator, "{s}/common.up.sql", .{revision.directory}),
-            .sqlite_path = try std.fmt.allocPrint(allocator, "{s}/sqlite.up.sql", .{revision.directory}),
+            .id = manifest.revision,
+            .common_sql = if (migrations.targetsBackend(manifest, .sqlite)) revision.common_sql else "",
+            .sqlite_sql = if (migrations.targetsBackend(manifest, .sqlite)) revision.sqlite_sql else "",
+            .common_path = try std.fmt.allocPrint(allocator, "{s}/common.sql", .{revision.directory}),
+            .sqlite_path = try std.fmt.allocPrint(allocator, "{s}/sqlite.sql", .{revision.directory}),
         };
     }
     defer for (inputs) |input| {
@@ -1110,11 +1071,11 @@ pub fn replayDiscoveredPostgresWithOptions(
     for (discovery.revisions, inputs) |revision, *input| {
         const manifest = revision.manifest.manifest();
         input.* = .{
-            .revision = .{ .id = manifest.revision, .parents = manifest.parents },
-            .common_sql = if (migrations.targetsBackend(manifest, .postgres)) revision.common_up else "",
-            .postgres_sql = if (migrations.targetsBackend(manifest, .postgres)) revision.postgres_up else "",
-            .common_path = try std.fmt.allocPrint(allocator, "{s}/common.up.sql", .{revision.directory}),
-            .postgres_path = try std.fmt.allocPrint(allocator, "{s}/postgres.up.sql", .{revision.directory}),
+            .id = manifest.revision,
+            .common_sql = if (migrations.targetsBackend(manifest, .postgres)) revision.common_sql else "",
+            .postgres_sql = if (migrations.targetsBackend(manifest, .postgres)) revision.postgres_sql else "",
+            .common_path = try std.fmt.allocPrint(allocator, "{s}/common.sql", .{revision.directory}),
+            .postgres_path = try std.fmt.allocPrint(allocator, "{s}/postgres.sql", .{revision.directory}),
         };
     }
     defer for (inputs) |input| {
@@ -1212,11 +1173,4 @@ fn parseAndApply(
             .revision = source.revision,
         });
     } else try schema.applyParserTree(parsed.tree);
-}
-
-fn revisionIndex(revisions: []const migrations.Revision, id: []const u8) ?usize {
-    for (revisions, 0..) |revision, index| {
-        if (std.mem.eql(u8, revision.id, id)) return index;
-    }
-    return null;
 }

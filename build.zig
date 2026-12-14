@@ -398,7 +398,7 @@ pub fn build(b: *std.Build) !void {
     diagnostics_accumulated.expectExitCode(1);
     diagnostics_accumulated.expectStdOutMatch("\"code\":\"Q021\"");
     diagnostics_accumulated.expectStdOutMatch("\"line\":5,\"column\":8");
-    diagnostics_accumulated.expectStdOutMatch("aaaaaaaaaaaa_create_users/common.up.sql");
+    diagnostics_accumulated.expectStdOutMatch("aaaaaaaaaaaa_create_users/common.sql");
     diagnostics_accumulated.expectStdOutMatch("did you mean `id`?");
     diagnostics_accumulated.expectStdOutMatch("\"path\":\"a.sql\"");
     diagnostics_accumulated.expectStdOutMatch("\"code\":\"S099\"");
@@ -413,8 +413,8 @@ pub fn build(b: *std.Build) !void {
     diagnostics_migrations.expectExitCode(1);
     diagnostics_migrations.expectStdOutMatch("\"code\":\"M002\"");
     diagnostics_migrations.expectStdOutMatch("aaaaaaaaaaaa_invalid/revision.ziggy");
-    diagnostics_migrations.expectStdOutMatch("\"code\":\"M032\"");
-    diagnostics_migrations.expectStdOutMatch("bbbbbbbbbbbb_missing_parent/revision.ziggy");
+    diagnostics_migrations.expectStdOutMatch("\"code\":\"M011\"");
+    diagnostics_migrations.expectStdOutMatch("bbbbbbbbbbbb_draft_fields/revision.ziggy");
     diagnostics_migrations.expectStdErrEqual("");
     test_step.dependOn(&diagnostics_migrations.step);
     offline_step.dependOn(&diagnostics_migrations.step);

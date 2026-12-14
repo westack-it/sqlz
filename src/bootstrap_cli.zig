@@ -212,7 +212,7 @@ fn run(
     const search_path_sql = try schemaStatement(allocator, "SET LOCAL search_path TO ", destination_schema, "");
     defer allocator.free(search_path_sql);
     _ = try destination.exec(search_path_sql, .{});
-    try applyPostgresMigrations(allocator, &destination, &discovery);
+    try applyPostgresMigrations(&destination, &discovery);
 
     for (transfer.tables) |table| {
         const copied = try transferTable(allocator, source, &destination, table);
@@ -291,26 +291,17 @@ fn releaseLock(conn: *pg.Conn, project_id: []const u8) !void {
 }
 
 fn applyPostgresMigrations(
-    allocator: std.mem.Allocator,
     conn: *pg.Conn,
     discovery: *const migrations.Discovery,
 ) !void {
-    const graph = try allocator.alloc(migrations.Revision, discovery.revisions.len);
-    defer allocator.free(graph);
-    for (discovery.revisions, graph) |revision, *node| {
-        const manifest = revision.manifest.manifest();
-        node.* = .{ .id = manifest.revision, .parents = manifest.parents };
-    }
-    var order = try migrations.validateAndOrder(allocator, graph);
-    defer order.deinit();
-    for (order.indices) |index| {
-        const revision = &discovery.revisions[index];
+    // Discovery yields revisions in ledger order.
+    for (discovery.revisions) |*revision| {
         const manifest = revision.manifest.manifest();
         if (!migrations.targetsBackend(manifest, .postgres)) continue;
-        const common_up = migrations.DiscoveredRevision.executable(revision.common_up);
-        const postgres_up = migrations.DiscoveredRevision.executable(revision.postgres_up);
-        if (common_up.len != 0) _ = try conn.exec(common_up, .{});
-        if (postgres_up.len != 0) _ = try conn.exec(postgres_up, .{});
+        const common_sql = migrations.DiscoveredRevision.executable(revision.common_sql);
+        const postgres_sql = migrations.DiscoveredRevision.executable(revision.postgres_sql);
+        if (common_sql.len != 0) _ = try conn.exec(common_sql, .{});
+        if (postgres_sql.len != 0) _ = try conn.exec(postgres_sql, .{});
     }
 }
 

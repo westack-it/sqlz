@@ -12,7 +12,7 @@ const sample: diagnostics.Diagnostic = .{
     },
     .labels = &.{.{
         .span = .{
-            .path = "migrations/create_users/common.up.sql",
+            .path = "migrations/create_users/common.sql",
             .start = .{ .offset = 20, .line = 4, .column = 3 },
             .end = .{ .offset = 32, .line = 4, .column = 15 },
         },
@@ -28,7 +28,7 @@ test "human diagnostic rendering is stable" {
     try diagnostics.render(&output.writer, sample, .human);
     try std.testing.expectEqualStrings(
         \\queries/get_user.sql:6:8: error[Q021]: column `nickname` does not exist
-        \\  migrations/create_users/common.up.sql:4:3: note: available column
+        \\  migrations/create_users/common.sql:4:3: note: available column
         \\  = note: users is declared by revision a1b2c3d4e5f6
         \\  = help: did you mean `display_name`?
         \\
@@ -49,8 +49,8 @@ test "JSON diagnostic rendering is a versioned record" {
 }
 
 test "error codes and exit classes are stable" {
-    try std.testing.expectEqualStrings("M001", diagnostics.codeForError(error.MissingParent));
-    try std.testing.expectEqual(@as(u8, 1), diagnostics.exitCode(error.MissingParent));
+    try std.testing.expectEqualStrings("M001", diagnostics.codeForError(error.UnlistedRevision));
+    try std.testing.expectEqual(@as(u8, 1), diagnostics.exitCode(error.UnlistedRevision));
     try std.testing.expectEqualStrings("S001", diagnostics.codeForError(error.InvalidArguments));
     try std.testing.expectEqual(@as(u8, 2), diagnostics.exitCode(error.InvalidArguments));
     try std.testing.expectEqualStrings("Q001", diagnostics.codeForError(error.MissingDeclaredField));
@@ -72,7 +72,7 @@ test "human diagnostics render excerpts with tabs expanded and multibyte columns
         .message = "column `naïve` does not exist",
         .primary = diagnostics.spanAt("queries/get.sql", query, name_offset, name_offset + "naïve".len),
         .labels = &.{.{
-            .span = diagnostics.spanAt("migrations/a/common.up.sql", migration, column_offset, column_offset + 4),
+            .span = diagnostics.spanAt("migrations/a/common.sql", migration, column_offset, column_offset + 4),
             .message = "available column",
         }},
         .help = "did you mean `name`?",
@@ -88,7 +88,7 @@ test "human diagnostics render excerpts with tabs expanded and multibyte columns
         \\  |
         \\2 |     SELECT naïve FROM users
         \\  |            ^^^^^
-        \\  migrations/a/common.up.sql:2:3: note: available column
+        \\  migrations/a/common.sql:2:3: note: available column
         \\  |
         \\2 |   name TEXT
         \\  |   ----

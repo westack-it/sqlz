@@ -506,12 +506,9 @@ fn checkMigrationLimits(
     const Dialect = checker.parser.lexer.Dialect;
     for (discovery.revisions) |*revision| {
         const files = [_]struct { []const u8, []const u8, Dialect }{
-            .{ "common.up.sql", revision.common_up, .postgres },
-            .{ "common.down.sql", revision.common_down, .postgres },
-            .{ "sqlite.up.sql", revision.sqlite_up, .sqlite },
-            .{ "sqlite.down.sql", revision.sqlite_down, .sqlite },
-            .{ "postgres.up.sql", revision.postgres_up, .postgres },
-            .{ "postgres.down.sql", revision.postgres_down, .postgres },
+            .{ "common.sql", revision.common_sql, .postgres },
+            .{ "sqlite.sql", revision.sqlite_sql, .sqlite },
+            .{ "postgres.sql", revision.postgres_sql, .postgres },
         };
         for (files) |file| {
             const name, const text, const dialect = file;

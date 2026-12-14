@@ -7,26 +7,15 @@ const migrations = @import("sqlz_migrations");
 const query_files = @import("sqlz_query_files");
 const zig_queries = @import("sqlz_zig_queries");
 
-test "replays SQLite migrations in graph order" {
+test "replays SQLite migrations in ledger order" {
     const inputs = [_]checker.MigrationInput{
+        .{ .id = "aaaaaaaaaaaa", .common_sql = "CREATE TABLE accounts (id BIGINT PRIMARY KEY)" },
         .{
-            .revision = .{ .id = "dddddddddddd", .parents = &.{ "bbbbbbbbbbbb", "cccccccccccc" } },
-            .common_sql = "CREATE UNIQUE INDEX accounts_email_key ON accounts(email)",
-        },
-        .{
-            .revision = .{ .id = "cccccccccccc", .parents = &.{"aaaaaaaaaaaa"} },
+            .id = "bbbbbbbbbbbb",
             .common_sql = "ALTER TABLE accounts ADD COLUMN email TEXT NOT NULL;" ++
                 "CREATE TABLE profiles (id BIGINT PRIMARY KEY)",
         },
-        .{
-            .revision = .{ .id = "aaaaaaaaaaaa", .parents = &.{} },
-            .common_sql = "CREATE TABLE accounts (id BIGINT PRIMARY KEY)",
-        },
-        .{
-            .revision = .{ .id = "bbbbbbbbbbbb", .parents = &.{"aaaaaaaaaaaa"} },
-            .common_sql = "ALTER TABLE accounts ADD COLUMN email TEXT NOT NULL;" ++
-                "CREATE TABLE profiles (id BIGINT PRIMARY KEY)",
-        },
+        .{ .id = "cccccccccccc", .common_sql = "CREATE UNIQUE INDEX accounts_email_key ON accounts(email)" },
     };
 
     var schema = try checker.replaySqlite(std.testing.allocator, &inputs);
@@ -34,6 +23,16 @@ test "replays SQLite migrations in graph order" {
     try std.testing.expect(schema.table("profiles") != null);
     try std.testing.expect(!schema.table("accounts").?.columns.get("email").?.nullable);
     try std.testing.expect(schema.indexes.get("accounts_email_key").?.unique);
+}
+
+test "replay follows slice order, not revision ID order" {
+    const inputs = [_]checker.MigrationInput{
+        .{ .id = "ffffffffffff", .common_sql = "CREATE TABLE accounts (id BIGINT PRIMARY KEY)" },
+        .{ .id = "000000000000", .common_sql = "ALTER TABLE accounts ADD COLUMN email TEXT" },
+    };
+    var schema = try checker.replaySqlite(std.testing.allocator, &inputs);
+    defer schema.deinit();
+    try std.testing.expect(schema.table("accounts").?.columns.get("email") != null);
 }
 
 test "a failed revision leaves the prior catalog unchanged" {
@@ -59,26 +58,10 @@ test "a failed revision leaves the prior catalog unchanged" {
     try std.testing.expect(schema.table("users").?.columns.get("active") == null);
 }
 
-test "ordered replay rejects an invalid graph before applying SQL" {
-    const inputs = [_]checker.MigrationInput{
-        .{
-            .revision = migrations.Revision{
-                .id = "aaaaaaaaaaaa",
-                .parents = &.{"bbbbbbbbbbbb"},
-            },
-            .common_sql = "CREATE TABLE should_not_exist (id BIGINT)",
-        },
-    };
-    try std.testing.expectError(
-        error.MissingParent,
-        checker.replaySqlite(std.testing.allocator, &inputs),
-    );
-}
-
 test "replays PostgreSQL common and backend SQL" {
     const inputs = [_]checker.MigrationInput{
         .{
-            .revision = .{ .id = "aaaaaaaaaaaa", .parents = &.{} },
+            .id = "aaaaaaaaaaaa",
             .common_sql = "CREATE TABLE accounts (id BIGINT PRIMARY KEY, email TEXT NOT NULL)",
             .postgres_sql = "CREATE UNIQUE INDEX accounts_email_key ON accounts(email)",
         },
@@ -97,7 +80,7 @@ test "replays PostgreSQL common and backend SQL" {
 test "PostgreSQL replay ignores SQLite-specific SQL" {
     const inputs = [_]checker.MigrationInput{
         .{
-            .revision = .{ .id = "aaaaaaaaaaaa", .parents = &.{} },
+            .id = "aaaaaaaaaaaa",
             .common_sql = "CREATE TABLE accounts (id BIGINT PRIMARY KEY)",
             .sqlite_sql = "CREATE TABLE sqlite_only (id BIGINT)",
             .postgres_sql = "CREATE TABLE postgres_only (id BIGINT)",
@@ -132,54 +115,6 @@ test "a failed PostgreSQL revision leaves the prior catalog unchanged" {
         ),
     );
     try std.testing.expect(schema.table("users").?.columns.get("active") == null);
-}
-
-test "merge replay accepts convergent parent catalogs" {
-    const inputs = [_]checker.MigrationInput{
-        .{
-            .revision = .{ .id = "aaaaaaaaaaaa", .parents = &.{} },
-            .common_sql = "CREATE TABLE accounts (id BIGINT PRIMARY KEY)",
-        },
-        .{
-            .revision = .{ .id = "bbbbbbbbbbbb", .parents = &.{"aaaaaaaaaaaa"} },
-        },
-        .{
-            .revision = .{ .id = "cccccccccccc", .parents = &.{"aaaaaaaaaaaa"} },
-        },
-        .{
-            .revision = .{ .id = "dddddddddddd", .parents = &.{ "bbbbbbbbbbbb", "cccccccccccc" } },
-            .common_sql = "ALTER TABLE accounts ADD COLUMN email TEXT",
-        },
-    };
-
-    var schema = try checker.replayPostgres(std.testing.allocator, &inputs);
-    defer schema.deinit();
-    try std.testing.expect(schema.table("accounts").?.columns.get("email") != null);
-}
-
-test "merge replay rejects divergent parent catalogs" {
-    const inputs = [_]checker.MigrationInput{
-        .{
-            .revision = .{ .id = "aaaaaaaaaaaa", .parents = &.{} },
-            .common_sql = "CREATE TABLE accounts (id BIGINT PRIMARY KEY)",
-        },
-        .{
-            .revision = .{ .id = "bbbbbbbbbbbb", .parents = &.{"aaaaaaaaaaaa"} },
-            .common_sql = "ALTER TABLE accounts ADD COLUMN email TEXT",
-        },
-        .{
-            .revision = .{ .id = "cccccccccccc", .parents = &.{"aaaaaaaaaaaa"} },
-            .common_sql = "ALTER TABLE accounts ADD COLUMN name TEXT",
-        },
-        .{
-            .revision = .{ .id = "dddddddddddd", .parents = &.{ "bbbbbbbbbbbb", "cccccccccccc" } },
-        },
-    };
-
-    try std.testing.expectError(
-        error.DivergentMerge,
-        checker.replayPostgres(std.testing.allocator, &inputs),
-    );
 }
 
 test "checks a named PostgreSQL query against replayed migrations" {
@@ -241,7 +176,7 @@ test "PostgreSQL codecs resolve against PostgreSQL type patterns" {
 test "PostgreSQL resolves qualified and search-path relations" {
     const inputs = [_]checker.MigrationInput{
         .{
-            .revision = .{ .id = "aaaaaaaaaaaa", .parents = &.{} },
+            .id = "aaaaaaaaaaaa",
             .postgres_sql = "CREATE TABLE app.users (id BIGINT PRIMARY KEY, name TEXT NOT NULL)",
         },
     };
@@ -469,25 +404,23 @@ test "discovery and replay apply common SQL before SQLite SQL" {
         .data =
         \\.format_version = 1,
         \\.revision = "aaaaaaaaaaaa",
-        \\.parents = [],
         \\.description = "create users",
         \\.created_utc = "2026-09-03T12:00:00Z",
         \\.backends = [.sqlite],
-        \\.reversible = true,
         \\.transaction = .{ .sqlite = .always },
         ,
     });
     try revision.writeFile(std.testing.io, .{
-        .sub_path = "common.up.sql",
+        .sub_path = "common.sql",
         .data = "CREATE TABLE users (id BIGINT PRIMARY KEY, email TEXT)",
     });
     try revision.writeFile(std.testing.io, .{
-        .sub_path = "sqlite.up.sql",
+        .sub_path = "sqlite.sql",
         .data = "CREATE UNIQUE INDEX users_email_key ON users(email)",
     });
-    try revision.writeFile(std.testing.io, .{
-        .sub_path = "common.down.sql",
-        .data = "DROP TABLE users",
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "history.ziggy",
+        .data = ".format_version = 1,\n.revisions = [\"aaaaaaaaaaaa\"],\n",
     });
 
     var project_inputs = try sqlz_inputs.Inputs.init(std.testing.allocator, std.testing.io, tmp.dir, .{});
