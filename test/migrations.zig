@@ -380,3 +380,98 @@ fn fuzzParse(_: void, smith: *std.testing.Smith) anyerror!void {
 test "fuzz revision manifests and ledgers" {
     try std.testing.fuzz({}, fuzzParse, .{ .corpus = &parse_corpus });
 }
+
+const plan = migrations.plan;
+
+const plan_ledger = [_]plan.LedgerRevision{
+    .{ .id = "aaaaaaaaaaaa", .checksum = "1" },
+    .{ .id = "abbbbbbbbbbb", .checksum = "2" },
+    .{ .id = "cccccccccccc", .checksum = "3" },
+};
+
+fn applied(count: u32) []const plan.AppliedRevision {
+    const rows = comptime blk: {
+        var result: [plan_ledger.len]plan.AppliedRevision = undefined;
+        for (plan_ledger, 0..) |entry, index| result[index] = .{
+            .position = index,
+            .id = entry.id,
+            .checksum = entry.checksum,
+        };
+        break :blk result;
+    };
+    return rows[0..count];
+}
+
+test "parses upgrade targets" {
+    try std.testing.expectEqual(plan.Target.head, try plan.parseTarget("head"));
+    try std.testing.expectEqual(@as(u32, 2), (try plan.parseTarget("+2")).relative);
+    try std.testing.expectEqualStrings("abc", (try plan.parseTarget("abc")).revision);
+    for ([_][]const u8{ "", "+0", "+", "-1", "base", "heads", "ABC", "aaaaaaaaaaaaa", "+x" }) |text| {
+        try std.testing.expectError(error.InvalidTarget, plan.parseTarget(text));
+    }
+}
+
+test "applied state must be a ledger prefix" {
+    for (0..plan_ledger.len + 1) |count| {
+        try std.testing.expectEqual(plan.State{ .prefix = @intCast(count) }, plan.appliedState(&plan_ledger, applied(@intCast(count))));
+    }
+    const cases = [_]struct { rows: []const plan.AppliedRevision, kind: plan.DivergenceKind, position: u32 }{
+        .{ .rows = &.{.{ .position = 1, .id = "abbbbbbbbbbb", .checksum = "2" }}, .kind = .gap, .position = 0 },
+        .{ .rows = &.{.{ .position = 0, .id = "dddddddddddd", .checksum = "1" }}, .kind = .unknown_revision, .position = 0 },
+        .{ .rows = &.{.{ .position = 0, .id = "cccccccccccc", .checksum = "3" }}, .kind = .reordered_revision, .position = 0 },
+        .{
+            .rows = &.{ .{ .position = 0, .id = "aaaaaaaaaaaa", .checksum = "1" }, .{ .position = 1, .id = "abbbbbbbbbbb", .checksum = "x" } },
+            .kind = .checksum_mismatch,
+            .position = 1,
+        },
+    };
+    for (cases) |case| {
+        const divergence = plan.appliedState(&plan_ledger, case.rows).diverged;
+        try std.testing.expectEqual(case.kind, divergence.kind);
+        try std.testing.expectEqual(case.position, divergence.position);
+    }
+    const beyond = [_]plan.AppliedRevision{
+        .{ .position = 0, .id = "aaaaaaaaaaaa", .checksum = "1" },
+        .{ .position = 1, .id = "abbbbbbbbbbb", .checksum = "2" },
+        .{ .position = 2, .id = "cccccccccccc", .checksum = "3" },
+        .{ .position = 3, .id = "dddddddddddd", .checksum = "4" },
+    };
+    try std.testing.expectEqual(plan.DivergenceKind.unknown_revision, plan.appliedState(&plan_ledger, &beyond).diverged.kind);
+}
+
+test "plans forward upgrades for every target form" {
+    const Case = struct { applied: u32, target: []const u8, start: u32, end: u32 };
+    const cases = [_]Case{
+        .{ .applied = 0, .target = "head", .start = 0, .end = 3 },
+        .{ .applied = 3, .target = "head", .start = 3, .end = 3 },
+        .{ .applied = 1, .target = "+1", .start = 1, .end = 2 },
+        .{ .applied = 0, .target = "+3", .start = 0, .end = 3 },
+        .{ .applied = 0, .target = "c", .start = 0, .end = 3 },
+        .{ .applied = 0, .target = "abbbbbbbbbbb", .start = 0, .end = 2 },
+        .{ .applied = 2, .target = "ab", .start = 2, .end = 2 },
+    };
+    for (cases) |case| {
+        const result = try plan.planUpgrade(&plan_ledger, applied(case.applied), try plan.parseTarget(case.target));
+        try std.testing.expectEqual(case.start, result.start);
+        try std.testing.expectEqual(case.end, result.end);
+        try std.testing.expectEqual(@as(usize, case.end - case.start), result.revisions(&plan_ledger).len);
+    }
+}
+
+test "rejects ambiguous, unknown, behind, and beyond-head targets and diverged state" {
+    try std.testing.expectError(error.AmbiguousTarget, plan.planUpgrade(&plan_ledger, applied(0), try plan.parseTarget("a")));
+    try std.testing.expectError(error.UnknownTarget, plan.planUpgrade(&plan_ledger, applied(0), try plan.parseTarget("d")));
+    try std.testing.expectError(error.TargetBehindPosition, plan.planUpgrade(&plan_ledger, applied(2), try plan.parseTarget("aaaa")));
+    try std.testing.expectError(error.TargetBeyondHead, plan.planUpgrade(&plan_ledger, applied(2), try plan.parseTarget("+2")));
+    const reordered = [_]plan.AppliedRevision{.{ .position = 0, .id = "cccccccccccc", .checksum = "3" }};
+    try std.testing.expectError(error.StateDiverged, plan.planUpgrade(&plan_ledger, &reordered, .head));
+}
+
+test "stamp keeps the prefix invariant and moves strictly forward" {
+    const stamped = try plan.planStamp(&plan_ledger, applied(1), try plan.parseTarget("cccc"));
+    try std.testing.expectEqual(@as(u32, 1), stamped.start);
+    try std.testing.expectEqual(@as(u32, 3), stamped.end);
+    try std.testing.expectError(error.StampNotForward, plan.planStamp(&plan_ledger, applied(2), try plan.parseTarget("ab")));
+    try std.testing.expectError(error.TargetBehindPosition, plan.planStamp(&plan_ledger, applied(2), try plan.parseTarget("aaaa")));
+    try std.testing.expectError(error.StampNotForward, plan.planStamp(&plan_ledger, applied(3), .head));
+}

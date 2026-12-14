@@ -13,6 +13,9 @@ pub const TransactionPolicy = enum { always, never };
 
 pub const ledger_file = "history.ziggy";
 
+/// Forward-only planning over the ledger.
+pub const plan = @import("migration_plan.zig");
+
 /// Manifest fields and files of the superseded revision-DAG draft. They are
 /// rejected with a diagnostic that names the replacement.
 const draft_fields = [_][]const u8{ "parents", "reversible" };
