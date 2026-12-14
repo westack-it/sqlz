@@ -87,18 +87,29 @@ replay of the whole ledger, printed as canonical DDL:
 
 - A header comment names the format version, the backend, and the head revision ID.
   It states that the file is generated.
-- Objects are printed in a deterministic order: enum types, then domains, then
-  tables, then indexes, each sorted by qualified name, then views in creation
-  order, since a view may select from an earlier one.
+- Objects are printed in a deterministic order: schemas, enum types, domains,
+  tables, and indexes, each group sorted by qualified name; then, for PostgreSQL,
+  foreign keys as `ALTER TABLE ... ADD FOREIGN KEY` so every referenced table and
+  index exists first; then views in creation order, since a view may select from
+  an earlier one. SQLite cannot add a reference to an existing table, so its
+  foreign keys stay inline in `CREATE TABLE`.
 - Formatting is canonical, so a schema change appears as a minimal text diff.
-  Identifiers are quoted only when they need it.
-- A table prints its column types, nullability, primary key (inline, or a
-  table-level `PRIMARY KEY (...)` when composite), and uniqueness. A view prints its
-  `CREATE VIEW` statement as written in its migration.
-- The snapshot contains exactly what the catalog models. Foreign keys, defaults,
-  CHECK constraints, type modifiers such as `varchar(255)`, composite UNIQUE
-  constraints, and schemas are not yet modelled and are absent; extending the
-  catalog to them is tracked work.
+  Identifiers are quoted only when they need it. Expressions (defaults, checks,
+  generated columns, index predicates) are kept as written in the migration with
+  comments dropped and whitespace normalized.
+- A table prints column types with modifiers such as `varchar(255)`, defaults,
+  identity and generated columns, nullability, primary keys, single- and
+  multi-column UNIQUE constraints, CHECK constraints, and foreign keys with their
+  `ON DELETE`/`ON UPDATE` actions. Indexes print their access method and partial
+  predicate. A view prints its `CREATE VIEW` statement as written.
+- Replay keeps these facts through `ALTER TABLE` (add and drop constraints, set
+  and drop defaults, drop columns) and renames: references follow renamed tables
+  and columns, and column names inside CHECK expressions and index predicates are
+  rewritten. A dropped column takes its constraints with it. Unnamed constraints
+  are matched by the names PostgreSQL chooses (`<table>_<columns>_fkey`, `_key`,
+  `_check`, `_pkey`).
+- Not modelled: foreign key match types and deferrability, `NO INHERIT`,
+  expression indexes, collations, and sequences outside identity columns.
 - Objects known only through opaque catalog directives appear as marked comments,
   not DDL. A snapshot that contains such markers is not executable.
 

@@ -68,6 +68,7 @@ pub fn appendCatalogDiagnostic(
                 .path = path,
                 .sql = source.sql,
                 .revision = manifest.revision,
+                .dialect = if (source_index == 0 or backend == .postgres) .postgres else .sqlite,
             }) catch |candidate| {
                 if (candidate != err) continue;
                 const subject = catalogFailureSubject(&scratch, err, source.sql);
@@ -1171,6 +1172,10 @@ fn parseAndApply(
             .path = path,
             .sql = sql,
             .revision = source.revision,
+            .dialect = switch (backend) {
+                .sqlite => .sqlite,
+                .postgres => .postgres,
+            },
         });
     } else try schema.applyParserTree(parsed.tree);
 }

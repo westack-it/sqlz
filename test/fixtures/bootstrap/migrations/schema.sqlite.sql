@@ -4,7 +4,8 @@
 
 CREATE TABLE profiles (
   user_id int4 PRIMARY KEY,
-  label text
+  label text,
+  FOREIGN KEY (user_id) REFERENCES users (id)
 );
 
 CREATE TABLE sessions (
@@ -12,7 +13,8 @@ CREATE TABLE sessions (
   user_id int4 NOT NULL,
   token_hash text NOT NULL UNIQUE,
   expires_at int4 NOT NULL,
-  revoked bool NOT NULL
+  revoked bool NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users (id)
 );
 
 CREATE TABLE users (
