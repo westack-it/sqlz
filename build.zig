@@ -588,7 +588,7 @@ pub fn build(b: *std.Build) !void {
     const run_migrations = b.addRunArtifact(migration_tests);
     test_step.dependOn(&run_migrations.step);
     offline_step.dependOn(&run_migrations.step);
-    const migrations_step = b.step("test-migrations", "Run migration graph tests");
+    const migrations_step = b.step("test-migrations", "Run migration ledger and planner tests");
     migrations_step.dependOn(&run_migrations.step);
 
     const checker_tests = b.addTest(.{

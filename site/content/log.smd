@@ -14,6 +14,14 @@ sqlz has no tagged release yet. This log records notable milestones on
 `main`; the full history is in the
 [commit log](https://github.com/westack-it/sqlz/commits/main).
 
+# [Forward-only migrations]($section.id('forward-only-migrations').data('date','2026-12-14'))
+
+- Migrations are forward-only. `migrations/history.ziggy` sets their order;
+  manifests no longer have `.parents` or `.reversible`, and `*.up.sql` and
+  `*.down.sql` files are replaced by `common.sql` and `<backend>.sql`.
+- Committed schema snapshots, `migrations/schema.<backend>.sql`, are written by
+  `zig build sqlz -- schema write`. The build fails when one is stale.
+
 # [Zig 0.17]($section.id('zig-0.17').data('date','2026-11-08'))
 
 - The toolchain and all dependencies moved to Zig 0.17.0.

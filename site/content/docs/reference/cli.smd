@@ -38,6 +38,17 @@ $ zig build sqlz -- bootstrap postgres --from-sqlite app.db \
 >The project needs both a SQLite and a PostgreSQL profile and a single-entry
 >`search_path` other than `public`. This command is experimental.
 
+## schema write
+
+Replays the migration ledger offline and rewrites
+`migrations/schema.<backend>.sql` for every checked backend. It needs no
+database and never prompts. `check` and code generation only compare the
+snapshots and fail with `M040` when one is missing or stale.
+
+```console
+$ zig build sqlz -- schema write [--project NAME]
+```
+
 # [Planned]($heading.id('planned'))
 
 The full command surface for 0.1:
@@ -47,12 +58,13 @@ zig build sqlz -- init
 zig build sqlz -- check [--project NAME] [--format human|json]
 zig build sqlz -- status [--project NAME] --backend NAME
 zig build sqlz -- migrate upgrade TARGET [connection options]
-zig build sqlz -- migrate downgrade TARGET [connection options]
 zig build sqlz -- revision create [--message TEXT]
-zig build sqlz -- revision merge REV...
 zig build sqlz -- state init|stamp|repair|rebind
 zig build sqlz -- journal show|prune
 ```
+
+`migrate upgrade` accepts `head`, a revision ID or unambiguous prefix, or
+`+N`. Migrations are forward-only, so there is no downgrade command.
 
 Read-only commands never prompt. Destructive commands prompt on a terminal
 and need `--yes` otherwise. `--format json` writes versioned JSON records to
