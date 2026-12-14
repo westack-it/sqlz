@@ -1,0 +1,6 @@
+.format_version = 1,
+.revision = "aaaaaaaaaaaa",
+.description = "accounts and posts",
+.created_utc = "2026-12-14T12:00:00Z",
+.backends = [.sqlite, .postgres],
+.transaction = .{ .sqlite = .always, .postgres = .always },

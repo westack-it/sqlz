@@ -1,0 +1,9 @@
+.format_version = 1,
+.project_id = "8d0c6a8e-3f0a-4f5e-9b8e-2a6c1f4d7e31",
+.migrations = "migrations",
+.sql_roots = .{ .app = "queries" },
+.zig_roots = [],
+.backends = .{
+    .sqlite = .{ .profile = "3.53" },
+    .postgres = .{ .profile = "15" },
+},

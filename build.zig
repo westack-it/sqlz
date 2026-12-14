@@ -707,6 +707,16 @@ pub fn build(b: *std.Build) !void {
     const generator_step = b.step("test-generator", "Run checked binding generator tests");
     generator_step.dependOn(&run_generator.step);
 
+    // The snapshot fixture's committed snapshots must match its migrations.
+    const snapshot_check = b.addRunArtifact(codegen_exe);
+    snapshot_check.setName("check committed schema snapshots");
+    snapshot_check.addFileArg(b.path("test/fixtures/snapshots/sqlz.ziggy"));
+    _ = snapshot_check.addOutputFileArg("snapshot_fixture_queries.zig");
+    sqlz_build.addProjectInputs(b, snapshot_check, b.path("test/fixtures/snapshots/sqlz.ziggy"));
+    snapshot_check.expectExitCode(0);
+    test_step.dependOn(&snapshot_check.step);
+    offline_step.dependOn(&snapshot_check.step);
+
     const run_codegen = b.addRunArtifact(codegen_exe);
     run_codegen.addFileArg(b.path("test/fixtures/codegen/sqlz.ziggy"));
     const generated_queries = run_codegen.addOutputFileArg("fixture_queries.zig");
@@ -798,6 +808,8 @@ pub fn build(b: *std.Build) !void {
             }),
         });
         const run_sqlite = b.addRunArtifact(sqlite_tests);
+        run_sqlite.setCwd(b.path("."));
+        for (committed_snapshots) |path| run_sqlite.addFileInput(b.path(b.fmt("{s}/schema.sqlite.sql", .{path})));
         test_step.dependOn(&run_sqlite.step);
         integration_step.dependOn(&run_sqlite.step);
         const sqlite_step = b.step("test-sqlite", "Run the SQLite runtime tests");
@@ -970,6 +982,11 @@ pub fn build(b: *std.Build) !void {
         postgres_integration_options.addOption(u16, "expected_major", postgres_test_major);
         postgres_integration_tests.root_module.addOptions("postgres_test_options", postgres_integration_options);
         const run_postgres_integration = b.addRunArtifact(postgres_integration_tests);
+        run_postgres_integration.setCwd(b.path("."));
+        for (committed_snapshots) |path| {
+            if (std.mem.indexOf(u8, path, "diagnostics") != null or std.mem.indexOf(u8, path, "build_api") != null) continue;
+            run_postgres_integration.addFileInput(b.path(b.fmt("{s}/schema.postgres.sql", .{path})));
+        }
         integration_step.dependOn(&run_postgres_integration.step);
         const postgres_integration_step = b.step("test-postgres-integration", "Run tests against PostgreSQL on localhost:55432");
         postgres_integration_step.dependOn(&run_postgres_integration.step);
@@ -1045,3 +1062,13 @@ fn libpgQuerySources(b: *std.Build, package: std.Io.Dir) ![]const []const u8 {
     }.lessThan);
     return files.toOwnedSlice(b.allocator);
 }
+
+/// Migration roots whose committed schema snapshots the engine tests execute.
+const committed_snapshots = [_][]const u8{
+    "examples/migrations",
+    "test/fixtures/snapshots/migrations",
+    "test/fixtures/codegen/migrations",
+    "test/fixtures/bootstrap/migrations",
+    "test/fixtures/build_api/migrations",
+    "test/fixtures/diagnostics/project/migrations",
+};
